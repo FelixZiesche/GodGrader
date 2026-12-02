@@ -5,4 +5,5 @@ Hinweise zum Schema:
 - "begruendung": ein bis zwei sachliche Sätze.
 - "beleg": wörtliches Zitat aus der Abschrift, leer, wenn nichts Passendes dasteht.
 - "sicherheit": "hoch", "mittel" oder "niedrig".
+- "randbemerkung": Vorschlag für eine kurze Randbemerkung an den Schüler (höchstens 15 Wörter, direkt und konkret, was fehlt oder falsch ist, z. B. „Materialbeleg fehlt: Zahl aus M3 nennen.“). Leer, wenn das Element voll erfüllt ist.
 - "hinweis_fuer_lehrkraft": nur, wenn etwas auffällt, sonst leer.

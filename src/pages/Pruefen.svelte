@@ -390,6 +390,21 @@
       fehler = fehlertext(e)
     }
   }
+  let bogenOeffnet = $state(false)
+  async function bogenOeffnen() {
+    if (!projekt || !kid) return
+    fehler = null
+    bogenOeffnet = true
+    try {
+      const r = await api.korrekturbogenOeffnen(projekt.id, kid)
+      meldung = `Der Korrekturbogen ist in Word geöffnet. Dort können Sie ihn drucken oder speichern.${r.hinweis ? ' ' + r.hinweis : ''}`
+    } catch (e) {
+      fehler = fehlertext(e)
+    } finally {
+      bogenOeffnet = false
+    }
+  }
+
   async function zuruecknehmen() {
     if (!projekt || !kid) return
     uebernehmen(await api.freigabeZuruecknehmen(projekt.id, kid))
@@ -481,6 +496,9 @@
         <label class="zeile filter"><input type="checkbox" bind:checked={nurUnsicher} /> nur Unsicheres ({anzahlUnsicher})</label>
         <label class="zeile filter" title="Halbe BE für dieses Projekt erlauben"><input type="checkbox" checked={halbe} disabled={freigegeben} onchange={(e) => halbeUmschalten(e.currentTarget.checked)} /> halbe BE</label>
         {#if freigegeben}
+          <button class="primaer" onclick={bogenOeffnen} disabled={bogenOeffnet} title="Korrekturbogen dieser Klausur in Word öffnen (zum Drucken)">
+            {bogenOeffnet ? 'Erstellt …' : 'Korrekturbogen öffnen'}
+          </button>
           <button onclick={zuruecknehmen}>Freigabe zurücknehmen</button>
         {:else}
           <button class="primaer" onclick={freigeben} disabled={!ki || ki.bestaetigt < ki.elemente} title={ki && ki.bestaetigt < ki.elemente ? 'Erst alle Elemente bestätigen' : ''}>Freigeben</button>

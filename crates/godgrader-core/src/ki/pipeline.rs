@@ -430,6 +430,7 @@ fn leere_bewertung(a: &BewertAufgabe) -> BewertErgebnis {
                 beleg: String::new(),
                 sicherheit: Sicherheit::Niedrig,
                 haengt_an_unsicherer_stelle: false,
+                randbemerkung: String::new(),
             })
             .collect(),
         summe_vorschlag: 0.0,

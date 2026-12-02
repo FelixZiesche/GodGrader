@@ -173,11 +173,14 @@ Weitere Hilfen in der Prüfansicht:
 
 - **Unklare Stellen:** Wörter, die die KI nicht sicher lesen konnte, stehen in einer Liste. Schauen Sie im Scan nach,
   tippen Sie das Wort ein und klicken Sie auf **übernehmen**.
-- **Randbemerkung:** Beim gewählten Element können Sie eine kurze Bemerkung eintippen. Sie erscheint im
-  Korrekturbogen und fließt in das Feedback ein.
+- **Randbemerkung:** Die KI schlägt zu jedem nicht voll erfüllten Element eine kurze Bemerkung vor (z. B.
+  „Materialbeleg fehlt“). Sie können sie ändern, löschen oder selbst eine eintippen. Die Bemerkung erscheint im
+  Korrekturbogen und fließt in die Rückmeldung ein.
 - **Korrigieren: nur Aufgabe …** zeigt nur eine Aufgabe. Nach dem letzten Bestätigen geht es automatisch zum nächsten
   Schüler, immer bei derselben Aufgabe.
 - **halbe BE** schaltet halbe Punkte für das Projekt ein oder aus.
+- **Korrekturbogen öffnen** (nach dem Freigeben) öffnet den Korrekturbogen dieser einen Klausur in Word, zum Drucken
+  oder Speichern. Fehlt noch die Rückmeldung, schreibt die KI sie vorher.
 - **Folgefehler:** Rechnet ein Schüler mit einem eigenen falschen Zwischenergebnis richtig weiter, zieht die KI den
   Fehler nur einmal ab und markiert das mit „Folgefehler“.
 
@@ -190,7 +193,7 @@ geändert haben. Liegt der Anteil schlechter Noten über Ihrer Warnschwelle, ers
 ### Schritt 7: Rückmeldungen und Export (Seite „Export“)
 
 1. **Rückmeldungen (optional):** **Fehlende erzeugen** lässt die KI für jede freigegebene Klausur eine Rückmeldung
-   schreiben: 2 bis 3 Stärken, 2 bis 3 Entwicklungsfelder und einen Tipp (Oberstufe mit „Sie“, Sek I mit „du“). Sie
+   schreiben: 2 bis 3 Stärken und 2 bis 3 Entwicklungsfelder, jeweils mit Aufgabennummer, und einen Tipp (Oberstufe mit „Sie“, Sek I mit „du“). Sie
    können jeden Text frei ändern. Er wird gespeichert, sobald Sie das Feld verlassen.
 2. Wählen Sie, was exportiert werden soll:
    - **Notenliste** als Excel (mit einem Blatt „Statistik“) und als CSV

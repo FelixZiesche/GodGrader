@@ -412,6 +412,7 @@ mod tests {
                     beleg: String::new(),
                     sicherheit: Sicherheit::Hoch,
                     haengt_an_unsicherer_stelle: false,
+                    randbemerkung: String::new(),
                 })
                 .collect(),
             summe_vorschlag: be.iter().sum(),
@@ -441,6 +442,40 @@ mod tests {
             .unwrap()
             .iter()
             .all(|b| b.kommentar.is_empty()));
+    }
+
+    #[test]
+    fn randbemerkung_der_ki_nur_wenn_leer() {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, k) = projekt(dir.path());
+        let e = ewh();
+        p.kommentar_setzen(&k, &e, "1-1", "eigene Bemerkung")
+            .unwrap();
+        let mut b = BewertErgebnis {
+            aufgabe: "1".into(),
+            elemente: (1..=2)
+                .map(|i| ElementBewertung {
+                    element_id: format!("1-{i}"),
+                    max_be: 2.0,
+                    vorschlag_be: 1.0,
+                    begruendung: String::new(),
+                    beleg: String::new(),
+                    sicherheit: Sicherheit::Hoch,
+                    haengt_an_unsicherer_stelle: false,
+                    randbemerkung: format!("KI-Vorschlag {i}"),
+                })
+                .collect(),
+            summe_vorschlag: 2.0,
+            hinweis_fuer_lehrkraft: String::new(),
+        };
+        p.bewertung_speichern(&k, &b, false).unwrap();
+        let z = p.bewertungen(&k).unwrap();
+        assert_eq!(z[0].kommentar, "eigene Bemerkung");
+        assert_eq!(z[1].kommentar, "KI-Vorschlag 2");
+        // Zweitmeinung fasst Bemerkungen nicht an
+        b.elemente[1].randbemerkung = "Zweit".into();
+        p.bewertung_speichern(&k, &b, true).unwrap();
+        assert_eq!(p.bewertungen(&k).unwrap()[1].kommentar, "KI-Vorschlag 2");
     }
 
     #[test]
@@ -510,6 +545,7 @@ mod tests {
                     beleg: String::new(),
                     sicherheit: Sicherheit::Hoch,
                     haengt_an_unsicherer_stelle: false,
+                    randbemerkung: String::new(),
                 },
                 ElementBewertung {
                     element_id: "1-2".into(),
@@ -519,6 +555,7 @@ mod tests {
                     beleg: String::new(),
                     sicherheit: Sicherheit::Niedrig,
                     haengt_an_unsicherer_stelle: true,
+                    randbemerkung: String::new(),
                 },
             ],
             summe_vorschlag: 3.0,
