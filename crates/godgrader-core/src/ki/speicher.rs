@@ -449,13 +449,14 @@ impl Projekt {
                 .map_err(db)?;
             } else {
                 tx.execute(
-                    "INSERT INTO bewertungen (klausur_id, element_id, aufgabe, max_be, ki_be, begruendung, beleg, sicherheit, unsicher, reihenfolge)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                    "INSERT INTO bewertungen (klausur_id, element_id, aufgabe, max_be, ki_be, begruendung, beleg, sicherheit, unsicher, reihenfolge, kommentar)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                      ON CONFLICT(klausur_id, element_id) DO UPDATE SET
                        aufgabe = excluded.aufgabe, max_be = excluded.max_be, ki_be = excluded.ki_be,
                        begruendung = excluded.begruendung, beleg = excluded.beleg,
                        sicherheit = excluded.sicherheit, unsicher = excluded.unsicher,
-                       reihenfolge = excluded.reihenfolge, final_be = NULL, bestaetigt = 0",
+                       reihenfolge = excluded.reihenfolge, final_be = NULL, bestaetigt = 0,
+                       kommentar = CASE WHEN bewertungen.kommentar = '' THEN excluded.kommentar ELSE bewertungen.kommentar END",
                     params![
                         klausur,
                         e.element_id,
@@ -466,7 +467,8 @@ impl Projekt {
                         e.beleg,
                         e.sicherheit.as_str(),
                         e.haengt_an_unsicherer_stelle,
-                        i as i64
+                        i as i64,
+                        e.randbemerkung.trim()
                     ],
                 )
                 .map_err(db)?;

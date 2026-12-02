@@ -96,7 +96,8 @@ Ein Projekt ist eine Klausur für eine Lerngruppe, zum Beispiel „11.1 Soziale 
 3. Weitere Einstellungen:
    - **halbe BE erlaubt:** wenn Sie auch 0,5 BE vergeben.
    - **Bereiche vor dem Senden schwärzen:** empfohlen. Dann wird zum Beispiel die Namenszeile überdeckt, bevor ein Bild an die KI geht.
-   - **Budget:** Höchstbetrag für die KI in diesem Projekt. Ist er erreicht, hält die Verarbeitung an.
+   - **Budget:** Höchstbetrag für die KI in diesem Projekt. Ist er erreicht, hält die Verarbeitung an. Sie können es
+     später jederzeit auf der Seite **Verarbeitung** ändern.
    - **Warnschwelle:** Ab welchem Anteil schlechter Noten (Oberstufe unter 5 NP, Sek I Noten 5 und 6) die Statistik warnt.
 
 ### Schritt 2: Erwartungshorizont (Seite „Erwartungshorizont“)
@@ -147,7 +148,8 @@ Hier entscheiden Sie. Die Ansicht hat drei Spalten:
 - **links** das Seitenbild (Zoom mit Strg + Mausrad, Verschieben mit der Maus),
 - **Mitte** die Abschrift der gewählten Aufgabe (Fehler der KI können Sie direkt korrigieren) und daneben
   **BE im Text**: die Stellen, für die die KI Punkte gegeben hat, mit den BE direkt dahinter. Die BE können Sie dort
-  überschreiben. Beide lassen sich oben ein- und ausblenden,
+  überschreiben. Mit dem dritten Schalter **Erwartungshorizont** liegt die Lösung zur gewählten Aufgabe daneben.
+  Alle drei lassen sich oben ein- und ausblenden,
 - **rechts** die Bewertungselemente mit dem KI-Vorschlag, der Begründung und dem Beleg aus der Antwort.
 
 **Rot markiert** sind unsichere Stellen: Die KI war sich nicht sicher, die Handschrift war schwer lesbar oder die
@@ -172,11 +174,14 @@ Weitere Hilfen in der Prüfansicht:
 
 - **Unklare Stellen:** Wörter, die die KI nicht sicher lesen konnte, stehen in einer Liste. Schauen Sie im Scan nach,
   tippen Sie das Wort ein und klicken Sie auf **übernehmen**.
-- **Randbemerkung:** Beim gewählten Element können Sie eine kurze Bemerkung eintippen. Sie erscheint im
-  Korrekturbogen und fließt in das Feedback ein.
+- **Randbemerkung:** Die KI schlägt zu jedem nicht voll erfüllten Element eine kurze Bemerkung vor (z. B.
+  „Materialbeleg fehlt“). Sie können sie ändern, löschen oder selbst eine eintippen. Die Bemerkung erscheint im
+  Korrekturbogen und fließt in die Rückmeldung ein.
 - **Korrigieren: nur Aufgabe …** zeigt nur eine Aufgabe. Nach dem letzten Bestätigen geht es automatisch zum nächsten
   Schüler, immer bei derselben Aufgabe.
 - **halbe BE** schaltet halbe Punkte für das Projekt ein oder aus.
+- **Korrekturbogen öffnen** (nach dem Freigeben) öffnet den Korrekturbogen dieser einen Klausur in Word, zum Drucken
+  oder Speichern. Fehlt noch die Rückmeldung, schreibt die KI sie vorher.
 - **Folgefehler:** Rechnet ein Schüler mit einem eigenen falschen Zwischenergebnis richtig weiter, zieht die KI den
   Fehler nur einmal ab und markiert das mit „Folgefehler“.
 
@@ -189,7 +194,7 @@ geändert haben. Liegt der Anteil schlechter Noten über Ihrer Warnschwelle, ers
 ### Schritt 7: Rückmeldungen und Export (Seite „Export“)
 
 1. **Rückmeldungen (optional):** **Fehlende erzeugen** lässt die KI für jede freigegebene Klausur eine Rückmeldung
-   schreiben: 2 bis 3 Stärken, 2 bis 3 Entwicklungsfelder und einen Tipp (Oberstufe mit „Sie“, Sek I mit „du“). Sie
+   schreiben: 2 bis 3 Stärken und 2 bis 3 Entwicklungsfelder, jeweils mit Aufgabennummer, und einen Tipp (Oberstufe mit „Sie“, Sek I mit „du“). Sie
    können jeden Text frei ändern. Er wird gespeichert, sobald Sie das Feld verlassen.
 2. Wählen Sie, was exportiert werden soll:
    - **Notenliste** als Excel (mit einem Blatt „Statistik“) und als CSV
@@ -208,8 +213,11 @@ Exportiert werden nur freigegebene Klausuren. Fehlen welche, nennt GodGrader sie
   und wird damit genauer.
 - Auf der Seite **Verarbeitung** steht, was das Projekt bisher gekostet hat. Im **Kostenprotokoll** steht jeder einzelne
   Aufruf.
-- Mit einem **Budget** im Projekt hält die Verarbeitung an, bevor es überschritten wird. Erhöhen Sie es und starten Sie
-  erneut, dann geht es weiter.
+- Mit einem **Budget** im Projekt hält die Verarbeitung an, bevor es überschritten wird. Ändern können Sie es direkt
+  oben auf der Seite **Verarbeitung**: Betrag eintippen und **Übernehmen** (leer heißt kein Limit), oder mit **+1 $** und
+  **+5 $** erhöhen. Die Änderung gilt sofort, auch während eines Laufs. Reicht das Budget für einen geplanten Lauf
+  wahrscheinlich nicht, bietet das Startfenster an, es passend zu erhöhen. Nach „Budget erreicht“ einfach erhöhen und
+  erneut starten, dann geht es weiter.
 - Grober Richtwert: Mit günstigen Modellen kostet eine Klausur mit 6 Seiten meist zwischen 2 und 10 Cent, mit den stärksten
   Modellen auch 20 bis 50 Cent.
 
@@ -240,7 +248,8 @@ Fragen Sie im Zweifel Ihren Administrator, wenn Sie GodGrader auf einem Schulrec
 **„Kein API-Schlüssel“ oder „Schlüssel ungültig“.** Tragen Sie den Schlüssel unter **Einstellungen** neu ein und
 klicken Sie auf **Verbindung prüfen**.
 
-**„Budget erreicht“.** Erhöhen Sie das Budget unter **Projekte → Bearbeiten** und starten Sie erneut.
+**„Budget erreicht“.** Erhöhen Sie das Budget oben auf der Seite **Verarbeitung** (oder unter **Projekte → Bearbeiten**)
+und starten Sie erneut.
 
 **Kann ich die Anweisungen an die KI ändern?** Ja, unter **Einstellungen**, Abschnitt **Prompt-Vorlagen**. Mit
 **Vorlage zurücksetzen** kommen Sie zur Originalfassung zurück.

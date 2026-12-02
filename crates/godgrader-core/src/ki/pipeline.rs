@@ -212,8 +212,10 @@ impl Ctx {
     }
 
     /// Reserviert Budget für einen Aufruf. `false` = Budget erreicht.
+    /// Das Budget wird jedes Mal frisch gelesen, damit eine Änderung durch
+    /// die Lehrkraft auch während eines Laufs gilt.
     fn reservieren(&self, schaetzung: f64) -> Result<bool> {
-        let Some(budget) = self.meta.budget_usd else {
+        let Some(budget) = self.projekt().meta()?.budget_usd else {
             return Ok(true);
         };
         let mut r = self.reserviert.lock().unwrap_or_else(|e| e.into_inner());
@@ -234,10 +236,8 @@ impl Ctx {
     }
 
     fn freigeben(&self, schaetzung: f64) {
-        if self.meta.budget_usd.is_some() {
-            let mut r = self.reserviert.lock().unwrap_or_else(|e| e.into_inner());
-            *r = (*r - schaetzung).max(0.0);
-        }
+        let mut r = self.reserviert.lock().unwrap_or_else(|e| e.into_inner());
+        *r = (*r - schaetzung).max(0.0);
     }
 
     /// Ein Modellaufruf mit Parallelitätsgrenze, Budget, Abbruch und Kostenprotokoll.
@@ -430,6 +430,7 @@ fn leere_bewertung(a: &BewertAufgabe) -> BewertErgebnis {
                 beleg: String::new(),
                 sicherheit: Sicherheit::Niedrig,
                 haengt_an_unsicherer_stelle: false,
+                randbemerkung: String::new(),
             })
             .collect(),
         summe_vorschlag: 0.0,

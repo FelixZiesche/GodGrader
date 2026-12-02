@@ -99,6 +99,88 @@ pub async fn exportieren(
     .map_err(|e| Error::Ungueltig(e.to_string()))?
 }
 
+#[derive(Serialize)]
+pub struct BogenErgebnis {
+    pfad: String,
+    /// Hinweis zur Rückmeldung (erzeugt, fehlgeschlagen …), sonst leer.
+    hinweis: String,
+}
+
+/// Erzeugt den Korrekturbogen einer freigegebenen Klausur in einem
+/// temporären Ordner und öffnet ihn im Standardprogramm (meist Word), wo er
+/// gedruckt oder gespeichert werden kann. Fehlt noch die Rückmeldung, lässt
+/// sie zuerst die KI schreiben.
+#[tauri::command]
+pub async fn korrekturbogen_oeffnen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    project_id: String,
+    klausur_id: String,
+) -> Result<BogenErgebnis> {
+    use tauri_plugin_opener::OpenerExt;
+    let p = Projekt::open(&state.paths, &project_id)?;
+    if p.klausur(&klausur_id)?.status != KlausurStatus::Freigegeben {
+        return Err(Error::Ungueltig(
+            "Bitte die Klausur zuerst freigeben. Der Korrekturbogen enthält nur bestätigte BE."
+                .into(),
+        ));
+    }
+    let mut hinweis = String::new();
+    let hat_rueckmeldung = p
+        .feedback(&klausur_id)?
+        .is_some_and(|f| !f.text.trim().is_empty());
+    if !hat_rueckmeldung {
+        let konfig = crate::ki::konfig(&state)?;
+        if konfig.slots.feedback.model.trim().is_empty() {
+            hinweis =
+                "Ohne Rückmeldung: Der Slot „Feedback“ hat noch kein Modell (siehe „Modelle“)."
+                    .into();
+        } else {
+            let client = state.client(true)?;
+            match feedback::erzeugen(p, client, konfig, vec![klausur_id.clone()]).await {
+                Ok(e) if e.erzeugt > 0 => {
+                    hinweis = "Die Rückmeldung hat die KI eben geschrieben. Ändern können Sie sie unter „Export“.".into()
+                }
+                Ok(e) if e.budget_erreicht => {
+                    hinweis = "Ohne Rückmeldung: Das Kostenlimit des Projekts ist erreicht.".into()
+                }
+                Ok(e) => {
+                    hinweis = format!("Ohne Rückmeldung: {}", e.fehler.join(" "));
+                }
+                Err(e) => hinweis = format!("Ohne Rückmeldung: {e}"),
+            }
+        }
+    }
+    let paths = state.paths.clone();
+    let pfad = tauri::async_runtime::spawn_blocking(move || -> Result<std::path::PathBuf> {
+        let p = Projekt::open(&paths, &project_id)?;
+        let (name, bytes) = ausgabe::korrekturbogen_einzeln(&p, &klausur_id)?;
+        let ordner = std::env::temp_dir().join("GodGrader");
+        std::fs::create_dir_all(&ordner)?;
+        let ziel = ordner.join(&name);
+        // Ist die Datei noch in Word geöffnet, ist sie gesperrt: dann mit Zeitstempel.
+        if std::fs::write(&ziel, &bytes).is_ok() {
+            return Ok(ziel);
+        }
+        let zeit = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let ziel = ordner.join(name.replace(".docx", &format!("_{zeit}.docx")));
+        std::fs::write(&ziel, &bytes)?;
+        Ok(ziel)
+    })
+    .await
+    .map_err(|e| Error::Ungueltig(e.to_string()))??;
+    app.opener()
+        .open_path(pfad.display().to_string(), None::<&str>)
+        .map_err(|e| Error::Ungueltig(format!("Datei erstellt, aber nicht geöffnet: {e}")))?;
+    Ok(BogenErgebnis {
+        pfad: pfad.display().to_string(),
+        hinweis,
+    })
+}
+
 /// Öffnet den Exportordner im Dateimanager. Nur Ordner, keine Dateien.
 #[tauri::command]
 pub fn ordner_oeffnen(app: tauri::AppHandle, ordner: String) -> Result<()> {

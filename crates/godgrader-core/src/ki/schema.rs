@@ -38,14 +38,15 @@ pub fn bewertung_schema(aufgabe: &str, element_ids: &[String]) -> Value {
     let eintrag = json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["max_be", "vorschlag_be", "begruendung", "beleg", "sicherheit", "haengt_an_unsicherer_stelle"],
+        "required": ["max_be", "vorschlag_be", "begruendung", "beleg", "sicherheit", "haengt_an_unsicherer_stelle", "randbemerkung"],
         "properties": {
             "max_be": { "type": "number" },
             "vorschlag_be": { "type": "number" },
             "begruendung": { "type": "string" },
             "beleg": { "type": "string" },
             "sicherheit": { "type": "string", "enum": ["hoch", "mittel", "niedrig"] },
-            "haengt_an_unsicherer_stelle": { "type": "boolean" }
+            "haengt_an_unsicherer_stelle": { "type": "boolean" },
+            "randbemerkung": { "type": "string" }
         }
     });
     let props: serde_json::Map<String, Value> = element_ids
@@ -280,6 +281,9 @@ pub struct ElementBewertung {
     pub sicherheit: Sicherheit,
     #[serde(default)]
     pub haengt_an_unsicherer_stelle: bool,
+    /// Vorschlag für die Randbemerkung an den Schüler (kurz, konkret).
+    #[serde(default)]
+    pub randbemerkung: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

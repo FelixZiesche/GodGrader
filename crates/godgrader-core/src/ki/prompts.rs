@@ -168,7 +168,7 @@ mod tests {
         zuruecksetzen(&paths, PromptArt::Feedback).unwrap();
         assert!(laden(&paths, PromptArt::Feedback)
             .unwrap()
-            .contains("120 Wörter"));
+            .contains("150 Wörter"));
         assert_eq!(fuellen("A {X} B", &[("{X}", "1")]), "A 1 B");
     }
 }

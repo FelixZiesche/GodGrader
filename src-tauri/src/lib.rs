@@ -27,6 +27,7 @@ pub fn run() {
             export::feedback_speichern,
             export::exportieren,
             export::ordner_oeffnen,
+            export::korrekturbogen_oeffnen,
             pruefen::pruefdaten,
             pruefen::be_setzen,
             pruefen::kommentar_setzen,

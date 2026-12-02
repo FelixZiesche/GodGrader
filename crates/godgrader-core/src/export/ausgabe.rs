@@ -761,6 +761,29 @@ fn schreiben(ordner: &Path, name: &str, bytes: &[u8], bericht: &mut ExportBerich
     Ok(())
 }
 
+/// Korrekturbogen einer einzelnen freigegebenen Klausur: (Dateiname, Word-Datei).
+pub fn korrekturbogen_einzeln(p: &Projekt, kid: &str) -> Result<(String, Vec<u8>)> {
+    let ewh = p
+        .ewh()?
+        .ok_or_else(|| Error::Ungueltig("Kein Erwartungshorizont im Projekt.".into()))?;
+    let k = p.klausur(kid)?;
+    if k.status != KlausurStatus::Freigegeben {
+        return Err(Error::Ungueltig(
+            "Bitte die Klausur zuerst freigeben. Der Korrekturbogen enthält nur bestätigte BE."
+                .into(),
+        ));
+    }
+    let meta = p.meta()?;
+    let label = bezeichnungs_label(p)?;
+    let d = korrekturbogen(p, &ewh, &meta, kid, label)?;
+    let name = format!(
+        "Korrekturbogen_{}_{}.docx",
+        dateiname(&k.bezeichnung),
+        dateiname(&meta.titel)
+    );
+    Ok((name, d.bytes()?))
+}
+
 /// Schreibt alle gewählten Exporte in `ordner`.
 pub fn exportieren(p: &Projekt, ordner: &Path, opt: &ExportOptionen) -> Result<ExportBericht> {
     let ewh = p
@@ -905,6 +928,17 @@ mod export_tests {
         assert_eq!((afb3.erreicht, afb3.moeglich), (7.0, 12.0));
         assert_eq!(st.schwaechste.len(), 3);
         assert_eq!(st.schwaechste[0].name, "Indikator");
+    }
+
+    #[test]
+    fn einzelner_korrekturbogen_nur_freigegeben() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::super::testdaten::projekt(dir.path());
+        let (name, bytes) = korrekturbogen_einzeln(&p, "k1").unwrap();
+        assert_eq!(name, "Korrekturbogen_Edler_Kranich_11.1_Klausur.docx");
+        assert_eq!(&bytes[..2], b"PK");
+        // k3 ist nicht freigegeben
+        assert!(korrekturbogen_einzeln(&p, "k3").is_err());
     }
 
     #[test]
