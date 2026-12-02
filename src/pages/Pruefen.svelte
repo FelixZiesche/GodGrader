@@ -3,6 +3,7 @@
   import { api, fehlertext } from '../lib/api'
   import { store } from '../lib/store.svelte'
   import Seitenansicht from '../components/Seitenansicht.svelte'
+  import { beLesen, stuecke } from '../lib/markierung'
   import type { BewertungZeile, Element, Erwartungshorizont, KlausurInfo, ProtokollEintrag, PruefDaten } from '../lib/types'
 
   type Eintrag = { nr: string; el: Element; b: BewertungZeile | undefined }
@@ -29,6 +30,11 @@
   let abschriftGeaendert = $state(false)
   let bearbeitet = $state<Record<string, boolean>>({})
 
+  // Ansicht: Abschrift und Randspalte (markierter Text mit BE) ein-/ausblenden
+  let zeigeAbschrift = $state(true)
+  let zeigeRand = $state(true)
+  let hover = $state<string | null>(null)
+
   const STATUS: Record<string, string> = { offen: 'offen', vorkorrigiert: 'vorkorrigiert', in_pruefung: 'in Prüfung', freigegeben: 'freigegeben' }
   const be = (x: number | null | undefined) => (x == null ? '–' : String(x).replace('.', ','))
 
@@ -49,6 +55,33 @@
   const nichtZugeordnet = $derived(daten?.abschriften.find((a) => a.aufgabe === '') ?? null)
   const ki = $derived(daten?.ergebnis)
   const kIndex = $derived(klausuren.findIndex((k) => k.id === kid))
+  const aufgabeEintraege = $derived(gewaehlt ? alle.filter((e) => e.nr === gewaehlt.nr) : [])
+  const rand = $derived(stuecke(abschriftText, aufgabeEintraege.map((e) => ({ id: e.el.id, beleg: e.b?.beleg ?? '' }))))
+  const eintrag = (id: string) => alle.find((e) => e.el.id === id)
+  const mitteSpalte = $derived(
+    zeigeAbschrift && zeigeRand ? 'minmax(440px, 1.6fr)' : zeigeAbschrift || zeigeRand ? 'minmax(260px, 0.9fr)' : 'max-content',
+  )
+  const kurz = (t: string) => (t.length > 28 ? t.slice(0, 26).trimEnd() + ' …' : t)
+  const geaendert = (b: BewertungZeile | undefined) => !!b && b.final_be != null && b.ki_be != null && b.final_be !== b.ki_be
+
+  function ansichtLaden() {
+    try {
+      const a = JSON.parse(localStorage.getItem('pruefen-ansicht') ?? '{}')
+      if (typeof a.abschrift === 'boolean') zeigeAbschrift = a.abschrift
+      if (typeof a.rand === 'boolean') zeigeRand = a.rand
+    } catch {
+      /* egal */
+    }
+  }
+  function umschalten(was: 'abschrift' | 'rand') {
+    if (was === 'abschrift') zeigeAbschrift = !zeigeAbschrift
+    else zeigeRand = !zeigeRand
+    try {
+      localStorage.setItem('pruefen-ansicht', JSON.stringify({ abschrift: zeigeAbschrift, rand: zeigeRand }))
+    } catch {
+      /* egal */
+    }
+  }
 
   function schritteFuer(nr: string) {
     return daten?.schritte.filter((s) => s.aufgabe === nr && s.art !== 'abschreiben') ?? []
@@ -107,6 +140,7 @@
   }
 
   onMount(() => {
+    ansichtLaden()
     void start()
     window.addEventListener('keydown', taste)
   })
@@ -203,6 +237,21 @@
     if (naechstes) void auswaehlen(naechstes.el.id)
   }
 
+  /** BE direkt in der Randspalte eintippen („2“, „1,5“). */
+  async function beEintippen(e: Eintrag, feld: HTMLInputElement) {
+    const alt = wert(e)
+    const zuruck = () => (feld.value = alt == null ? '' : be(alt))
+    const v = beLesen(feld.value)
+    if (v == null) return zuruck()
+    const schritt = halbe ? 0.5 : 1
+    if (v < 0 || v > e.el.max_be + 1e-9 || Math.abs(v / schritt - Math.round(v / schritt)) > 1e-9) {
+      fehler = `${e.el.titel || e.el.id}: erlaubt sind 0 bis ${be(e.el.max_be)} BE${halbe ? ' in halben Schritten' : ', nur ganze BE'}.`
+      return zuruck()
+    }
+    auswahl = e.el.id
+    if (v !== alt) await setzen(e, v, false)
+  }
+
   async function aufheben(e: Eintrag) {
     if (!projekt || !kid) return
     uebernehmen(await api.bestaetigungAufheben(projekt.id, kid, e.el.id))
@@ -271,6 +320,41 @@
   const titel = (id: string) => alle.find((e) => e.el.id === id)?.el.titel ?? id
 </script>
 
+{#snippet marke(e: Eintrag)}
+  <span
+    class="marke"
+    class:keinbe={wert(e) == null}
+    class:geaendert={geaendert(e.b)}
+    class:ok={e.b?.bestaetigt}
+    class:aktiv={e.el.id === auswahl || e.el.id === hover}
+    role="button"
+    tabindex="-1"
+    title="{e.el.titel || e.el.id}{e.b?.begruendung ? ' – ' + e.b.begruendung : ''}"
+    onclick={() => auswaehlen(e.el.id)}
+    onkeydown={(ev) => ev.key === ' ' && auswaehlen(e.el.id)}
+    onmouseenter={() => (hover = e.el.id)}
+    onmouseleave={() => (hover = null)}
+  >
+    <span class="mtitel">{kurz(e.el.titel || e.el.id)}</span>
+    <input
+      class="beein"
+      type="text"
+      inputmode="decimal"
+      value={wert(e) == null ? '' : be(wert(e))}
+      placeholder="?"
+      disabled={freigegeben}
+      aria-label="BE für {e.el.titel || e.el.id}"
+      onclick={(ev) => ev.stopPropagation()}
+      onfocus={() => (auswahl = e.el.id)}
+      onkeydown={(ev) => ev.key === 'Enter' && ev.currentTarget.blur()}
+      onchange={(ev) => beEintippen(e, ev.currentTarget)}
+    />
+    <span class="mmax">/ {be(e.el.max_be)}</span>
+    {#if geaendert(e.b)}<span class="mki">KI {be(e.b?.ki_be)}</span>{/if}
+    {#if e.b?.bestaetigt}<span class="mok">✓</span>{/if}
+  </span>
+{/snippet}
+
 {#if !projekt}
   <h1>Prüfen</h1>
   <div class="karte grau"><p>Bitte zuerst unter „Projekte“ ein Projekt anlegen oder öffnen.</p></div>
@@ -316,44 +400,94 @@
     {#if meldung}<div class="karte grau meldung">{meldung}{#if freigegeben && kIndex < klausuren.length - 1} <button class="leise" onclick={() => waehle(klausuren[kIndex + 1].id)}>nächste Klausur</button>{/if}</div>{/if}
 
     {#if daten}
-      <div class="spalten">
+      <div class="spalten" style="grid-template-columns: minmax(300px, 1.15fr) {mitteSpalte} minmax(320px, 1fr)">
         <!-- links: Seitenbild -->
         <section class="spalte bild">
           <Seitenansicht projektId={projekt.id} seiten={daten.klausur.seiten} bind:aktiv={seite} />
         </section>
 
-        <!-- Mitte: Abschrift -->
+        <!-- Mitte: Abschrift und Randspalte, beide ein-/ausblendbar -->
         <section class="spalte mitte">
-          {#if gewaehlt && aufgabe}
-            <div class="zeile zwischen">
-              <h2>Abschrift Aufgabe {aufgabe.nr}</h2>
-              {#if abschrift && abschrift.text !== abschrift.ki_text}<span class="hinweis">von Ihnen geändert</span>{/if}
+          <div class="zeile zwischen umschalter">
+            {#if gewaehlt && aufgabe}<h2>Aufgabe {aufgabe.nr}</h2>{/if}
+            <div class="zeile">
+              <button class="schalter" class:an={zeigeAbschrift} aria-pressed={zeigeAbschrift} onclick={() => umschalten('abschrift')} title="Abschrift ein- oder ausblenden">
+                {zeigeAbschrift ? '▾' : '▸'} Abschrift
+              </button>
+              <button class="schalter" class:an={zeigeRand} aria-pressed={zeigeRand} onclick={() => umschalten('rand')} title="Text mit den BE der KI ein- oder ausblenden">
+                {zeigeRand ? '▾' : '▸'} BE im Text
+              </button>
             </div>
-            <details class="aufgabentext">
-              <summary>Aufgabentext</summary>
-              <p>{aufgabe.text}</p>
-            </details>
-            <textarea
-              bind:value={abschriftText}
-              oninput={() => (abschriftGeaendert = true)}
-              onblur={abschriftSichern}
-              disabled={freigegeben}
-              aria-label="Abschrift Aufgabe {aufgabe.nr}"
-              placeholder="Keine Antwort abgeschrieben."
-            ></textarea>
-            {#if abschrift?.unsicher.length}
-              <div class="stellen">
-                <span class="hinweis">Unsichere Stellen:</span>
-                {#each abschrift.unsicher as u, i (i)}<span class="chip">{u}</span>{/each}
-              </div>
+          </div>
+          {#if gewaehlt && aufgabe}
+            {#if zeigeAbschrift || zeigeRand}
+              <details class="aufgabentext">
+                <summary>Aufgabentext</summary>
+                <p>{aufgabe.text}</p>
+              </details>
             {/if}
+            <div class="paneele" class:zwei={zeigeAbschrift && zeigeRand}>
+              {#if zeigeAbschrift}
+                <div class="paneel">
+                  <div class="zeile zwischen">
+                    <h3>Abschrift</h3>
+                    {#if abschrift && abschrift.text !== abschrift.ki_text}<span class="hinweis">von Ihnen geändert</span>{/if}
+                  </div>
+                  <textarea
+                    bind:value={abschriftText}
+                    oninput={() => (abschriftGeaendert = true)}
+                    onblur={abschriftSichern}
+                    disabled={freigegeben}
+                    aria-label="Abschrift Aufgabe {aufgabe.nr}"
+                    placeholder="Keine Antwort abgeschrieben."
+                  ></textarea>
+                  {#if abschrift?.unsicher.length}
+                    <div class="stellen">
+                      <span class="hinweis">Unsichere Stellen:</span>
+                      {#each abschrift.unsicher as u, i (i)}<span class="chip">{u}</span>{/each}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
+              {#if zeigeRand}
+                <div class="paneel">
+                  <div class="zeile zwischen">
+                    <h3>BE im Text</h3>
+                    <span class="hinweis">BE eintippen, Enter übernimmt</span>
+                  </div>
+                  <div class="randtext" aria-label="Abschrift mit BE der KI">
+                    {#if abschriftText.trim()}
+                      {#each rand.stuecke as st, i (i)}
+                        {#if st.art === 'text'}
+                          <span class:fund={st.markiert} class:aktiv={st.ids.includes(auswahl ?? '') || st.ids.includes(hover ?? '')}>{st.text}</span>
+                        {:else}
+                          {@const e = eintrag(st.id)}
+                          {#if e}{@render marke(e)}{/if}
+                        {/if}
+                      {/each}
+                    {:else}
+                      <span class="hinweis">Keine Antwort abgeschrieben.</span>
+                    {/if}
+                  </div>
+                  {#if rand.ohne.length}
+                    <div class="ohne">
+                      <span class="hinweis">Ohne Textstelle:</span>
+                      {#each rand.ohne as id (id)}
+                        {@const e = eintrag(id)}
+                        {#if e}{@render marke(e)}{/if}
+                      {/each}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
+            </div>
             <div class="zeile">
               <button class:primaer={bearbeitet[aufgabe.nr] || abschriftGeaendert} onclick={neuBewerten} disabled={!!neuBewertet || freigegeben}>
                 {neuBewertet === aufgabe.nr ? 'Bewertet neu …' : 'Diese Aufgabe neu bewerten'}
               </button>
               {#if bearbeitet[aufgabe.nr]}<span class="hinweis">Abschrift geändert. Neu bewerten setzt die Bestätigungen dieser Aufgabe zurück.</span>{/if}
             </div>
-            {#if nichtZugeordnet}
+            {#if nichtZugeordnet && (zeigeAbschrift || zeigeRand)}
               <details class="nz">
                 <summary>Nicht zugeordneter Text</summary>
                 <pre>{nichtZugeordnet.text}</pre>
@@ -469,12 +603,32 @@
   .filter { gap: 6px; }
   .meldung { margin-bottom: 8px; }
   .zwischen { justify-content: space-between; }
-  .spalten { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(300px, 1.15fr) minmax(260px, 0.9fr) minmax(320px, 1fr); gap: 14px; }
+  .spalten { flex: 1; min-height: 0; display: grid; gap: 14px; }
   .spalte { min-height: 0; overflow: auto; }
   .bild { overflow: hidden; display: flex; flex-direction: column; }
   .mitte { display: flex; flex-direction: column; gap: 8px; }
   .mitte h2 { margin: 0; }
-  .mitte textarea { flex: 1; min-height: 240px; resize: none; font-size: 14px; line-height: 1.55; }
+  .mitte h3 { margin: 0; font-size: 14px; }
+  .umschalter { flex-wrap: wrap; gap: 6px; }
+  .schalter { font-size: 12px; padding: 2px 8px; }
+  .schalter.an { background: var(--schwarz); color: var(--weiss); }
+  .paneele { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; gap: 10px; }
+  .paneele.zwei { grid-template-columns: 1fr 1fr; }
+  .paneel { display: flex; flex-direction: column; gap: 6px; min-height: 0; min-width: 0; }
+  .paneel textarea { flex: 1; min-height: 240px; resize: none; font-size: 14px; line-height: 1.55; }
+  .randtext { flex: 1; min-height: 240px; overflow: auto; white-space: pre-wrap; font-size: 14px; line-height: 1.9; border: 1px solid var(--grau-3); border-radius: var(--radius); padding: 6px 8px; }
+  .fund { background: var(--grau-1); border-bottom: 2px solid var(--grau-4); }
+  .fund.aktiv { background: var(--grau-2); border-bottom-color: var(--schwarz); }
+  .marke { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; font-size: 11px; line-height: 1.3; border: 1px solid var(--schwarz); border-radius: 10px; padding: 0 3px 0 7px; margin: 0 3px; cursor: pointer; vertical-align: baseline; background: var(--weiss); }
+  .marke.aktiv { box-shadow: 0 0 0 1px var(--schwarz); }
+  .marke.keinbe { border-color: var(--akzent); color: var(--akzent); }
+  .marke.geaendert { border-width: 2px; }
+  .marke.ok { background: var(--grau-1); }
+  .mtitel { font-weight: 600; }
+  .beein { width: 34px; font-size: 12px; padding: 0 3px; text-align: center; }
+  .mki { color: var(--grau-4); }
+  .mok { font-weight: 700; }
+  .ohne { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
   .aufgabentext summary, .nz summary { cursor: pointer; color: var(--grau-4); font-size: 13px; }
   .aufgabentext p { white-space: pre-wrap; font-size: 13px; margin: 4px 0 0; }
   .nz pre { white-space: pre-wrap; font-family: inherit; font-size: 13px; background: var(--grau-1); padding: 8px; }

@@ -410,3 +410,75 @@ async fn ungueltige_antwort_wird_fehler() {
     // Kosten fehlgeschlagener Versuche zählen trotzdem
     assert!((p.kosten_gesamt().unwrap() - 0.04).abs() < 1e-9);
 }
+
+/// Liefert das Modell zu einem Element nichts (z. B. weil sich zwei
+/// Elemente eine Tabelle im Erwartungshorizont teilen), wird einmal neu
+/// gefragt. Danach bleiben die gelieferten Vorschläge erhalten, und nur das
+/// fehlende Element ist für die Lehrkraft offen – statt der Meldung
+/// „Bewertung unvollständig“ für die ganze Aufgabe.
+#[tokio::test]
+async fn fehlendes_element_verwirft_nicht_die_ganze_aufgabe() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((paths, id, ks)) = projekt(dir.path(), None) else {
+        return;
+    };
+    let server = MockServer::start().await;
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let voll = fake(bodies.clone());
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(move |req: &Request| {
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            if body.to_string().contains("image_url") {
+                return voll(req);
+            }
+            bodies.lock().unwrap().push(body.clone());
+            // Nur das erste Element jeder Aufgabe bewerten, als Objekt nach Schema.
+            // Ohne Modellliste gibt es kein Schema: das Modell antwortet frei.
+            let user = body["messages"][1]["content"].as_str().unwrap_or_default();
+            let ids: Vec<String> = Regex::new(r"element_id `([^`]+)`")
+                .unwrap()
+                .captures_iter(user)
+                .map(|c| c[1].to_string())
+                .collect();
+            let mut el = serde_json::Map::new();
+            el.insert(
+                ids[0].clone(),
+                json!({ "max_be": 2, "vorschlag_be": 2, "begruendung": "gut", "beleg": "Antwort",
+                        "sicherheit": "hoch", "haengt_an_unsicherer_stelle": false }),
+            );
+            antwort(
+                json!({ "aufgabe": "x", "elemente": el, "summe_vorschlag": 2, "hinweis_fuer_lehrkraft": "" }),
+                0.002,
+            )
+        })
+        .mount(&server)
+        .await;
+    let erg = pipeline::ausfuehren(
+        Projekt::open(&paths, &id).unwrap(),
+        client(&server),
+        konfig(false, 1),
+        vec![ks[0].clone()],
+        Steuerung::neu(),
+        Arc::new(|_e: Ereignis| {}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(erg.fehler, 0);
+    let p = Projekt::open(&paths, &id).unwrap();
+    // Je Aufgabe zwei Versuche (1 Abschrift + 2 Aufgaben × 2)
+    assert_eq!(p.aufrufe(Some(&ks[0])).unwrap().len(), 5);
+    let s = p
+        .schritt(&ks[0], SchrittArt::Bewerten, "1a")
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.status, SchrittStatus::Fertig);
+    let h = s.hinweis.unwrap_or_default();
+    assert!(h.contains("Kein KI-Vorschlag"), "{h}");
+    let b = p.bewertungen(&ks[0]).unwrap();
+    let e1 = b.iter().find(|b| b.element_id == "1a-1").unwrap();
+    assert_eq!(e1.ki_be, Some(2.0));
+    assert!(b
+        .iter()
+        .all(|b| b.element_id != "1a-2" || b.ki_be.is_none()));
+}

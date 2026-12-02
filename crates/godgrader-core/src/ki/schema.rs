@@ -32,6 +32,26 @@ pub fn abschrift_schema(nummern: &[String]) -> Value {
 }
 
 pub fn bewertung_schema(aufgabe: &str, element_ids: &[String]) -> Value {
+    // „elemente“ ist ein Objekt mit genau einem Pflichtfeld je element_id.
+    // So kann ein Modell mit strukturierter Ausgabe kein Element auslassen
+    // (bei einer Liste konnte es Elemente zusammenfassen oder vergessen).
+    let eintrag = json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["max_be", "vorschlag_be", "begruendung", "beleg", "sicherheit", "haengt_an_unsicherer_stelle"],
+        "properties": {
+            "max_be": { "type": "number" },
+            "vorschlag_be": { "type": "number" },
+            "begruendung": { "type": "string" },
+            "beleg": { "type": "string" },
+            "sicherheit": { "type": "string", "enum": ["hoch", "mittel", "niedrig"] },
+            "haengt_an_unsicherer_stelle": { "type": "boolean" }
+        }
+    });
+    let props: serde_json::Map<String, Value> = element_ids
+        .iter()
+        .map(|id| (id.clone(), eintrag.clone()))
+        .collect();
     json!({
         "type": "object",
         "additionalProperties": false,
@@ -39,21 +59,10 @@ pub fn bewertung_schema(aufgabe: &str, element_ids: &[String]) -> Value {
         "properties": {
             "aufgabe": { "type": "string", "enum": [aufgabe] },
             "elemente": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["element_id", "max_be", "vorschlag_be", "begruendung", "beleg", "sicherheit", "haengt_an_unsicherer_stelle"],
-                    "properties": {
-                        "element_id": { "type": "string", "enum": element_ids },
-                        "max_be": { "type": "number" },
-                        "vorschlag_be": { "type": "number" },
-                        "begruendung": { "type": "string" },
-                        "beleg": { "type": "string" },
-                        "sicherheit": { "type": "string", "enum": ["hoch", "mittel", "niedrig"] },
-                        "haengt_an_unsicherer_stelle": { "type": "boolean" }
-                    }
-                }
+                "type": "object",
+                "additionalProperties": false,
+                "required": element_ids,
+                "properties": props
             },
             "summe_vorschlag": { "type": "number" },
             "hinweis_fuer_lehrkraft": { "type": "string" }
@@ -134,6 +143,47 @@ fn norm_nr(s: &str) -> String {
         .to_lowercase()
 }
 
+/// Wörter nach einem Ergänzungsstrich („Einkommens- und …“): dort bleibt
+/// der Strich stehen.
+const ERGAENZUNG: &[&str] = &[
+    "und",
+    "oder",
+    "bzw",
+    "beziehungsweise",
+    "sowie",
+    "als",
+    "wie",
+    "u",
+    "o",
+    "bis",
+];
+
+/// Fügt Wörter zusammen, die am Zeilenende mit Trennstrich getrennt wurden:
+/// „Wirtschaftswachs- tum“ → „Wirtschaftswachstum“. Echte Bindestriche
+/// („CO₂-Ausstoß“, „3-4 %“) und Ergänzungsstriche („Einkommens- und
+/// Vermögensverteilung“) bleiben. Zusammengefügt wird nur, wenn vor dem
+/// Strich ein Buchstabe steht, danach Leerraum folgt und das nächste Wort
+/// kleingeschrieben ist.
+pub fn trennungen_zusammenfuegen(text: &str) -> String {
+    use std::sync::LazyLock;
+    static RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(\p{L})-[ \t]*\r?\n?[ \t]*(\p{Ll}[\p{L}]*)").expect("Regex")
+    });
+    RE.replace_all(text, |c: &regex::Captures| {
+        let ganz = &c[0];
+        let wort = &c[2];
+        // Kein Leerraum nach dem Strich: echter Bindestrich („E-Mail“).
+        if !ganz[c[1].len() + 1..].starts_with(char::is_whitespace) {
+            return ganz.to_string();
+        }
+        if ERGAENZUNG.contains(&wort.to_lowercase().as_str()) {
+            return ganz.to_string();
+        }
+        format!("{}{}", &c[1], wort)
+    })
+    .into_owned()
+}
+
 /// Liest die Abschrift. Unbekannte Aufgabennummern landen in
 /// „nicht zugeordnet“, doppelte werden zusammengeführt.
 pub fn abschrift_lesen(v: Value, nummern: &[String]) -> Result<AbschriftErgebnis> {
@@ -141,9 +191,13 @@ pub fn abschrift_lesen(v: Value, nummern: &[String]) -> Result<AbschriftErgebnis
         .map_err(|e| Error::Ungueltig(format!("Abschrift hat ein unerwartetes Format: {e}")))?;
     let mut aus = AbschriftErgebnis {
         aufgaben: vec![],
-        nicht_zugeordnet: roh.nicht_zugeordnet.trim().to_string(),
+        nicht_zugeordnet: trennungen_zusammenfuegen(roh.nicht_zugeordnet.trim()),
     };
-    for a in roh.aufgaben {
+    for mut a in roh.aufgaben {
+        a.abschrift = trennungen_zusammenfuegen(&a.abschrift);
+        for u in &mut a.unsichere_stellen {
+            *u = trennungen_zusammenfuegen(u);
+        }
         let nr = nummern.iter().find(|n| norm_nr(n) == norm_nr(&a.aufgabe));
         match nr {
             Some(nr) => {
@@ -248,25 +302,74 @@ fn runden(be: f64, halbe: bool) -> f64 {
     }
 }
 
-/// Liest und prüft eine Bewertung. Ergebnis: bereinigte Bewertung in der
-/// Reihenfolge der Elemente plus Hinweise auf Korrekturen.
+/// Vergleichbare Form einer element_id: ohne Leerraum und Backticks,
+/// alle Strich-Varianten (– — ‑ −) als „-“, Kleinbuchstaben.
+fn norm_id(s: &str) -> String {
+    s.trim()
+        .trim_matches('`')
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| match c {
+            '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}' | '\u{2212}' => '-',
+            c => c,
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Bringt „elemente“ in Listenform. Das Schema verlangt ein Objekt
+/// `{ "1a-1": {…}, … }`; ältere oder freie Antworten liefern eine Liste.
+fn elemente_als_liste(mut v: Value) -> Value {
+    if let Some(Value::Object(m)) = v.get_mut("elemente") {
+        let m = std::mem::take(m);
+        let liste: Vec<Value> = m
+            .into_iter()
+            .map(|(id, mut e)| {
+                if let Value::Object(o) = &mut e {
+                    o.entry("element_id").or_insert(Value::String(id));
+                }
+                e
+            })
+            .collect();
+        v["elemente"] = Value::Array(liste);
+    }
+    v
+}
+
+/// Ergebnis von [`bewertung_lesen`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct BewertungGelesen {
+    /// Bereinigte Bewertung in der Reihenfolge der Elemente; enthält nur
+    /// die Elemente, zu denen das Modell etwas geliefert hat.
+    pub ergebnis: BewertErgebnis,
+    /// Automatische Korrekturen (Rundung, Maximum …).
+    pub korrekturen: Vec<String>,
+    /// Elemente, zu denen das Modell nichts geliefert hat.
+    pub fehlend: Vec<String>,
+}
+
+/// Liest und prüft eine Bewertung. Fehlen einzelne Elemente, ist das kein
+/// Fehler mehr: Die gelieferten Elemente werden übernommen, die fehlenden
+/// stehen in `fehlend` (die Lehrkraft bewertet sie selbst). Nur wenn gar
+/// kein Element passt, ist die Antwort unbrauchbar.
 pub fn bewertung_lesen(
     v: Value,
     aufgabe: &BewertAufgabe,
     halbe_be: bool,
-) -> Result<(BewertErgebnis, Vec<String>)> {
-    let roh: BewertErgebnis = serde_json::from_value(v)
+) -> Result<BewertungGelesen> {
+    let roh: BewertErgebnis = serde_json::from_value(elemente_als_liste(v))
         .map_err(|e| Error::Ungueltig(format!("Bewertung hat ein unerwartetes Format: {e}")))?;
     let mut hinweise = Vec::new();
     let mut elemente = Vec::new();
+    let mut fehlend = Vec::new();
     for el in &aufgabe.elemente {
-        let Some(b) = roh.elemente.iter().find(|b| b.element_id.trim() == el.id) else {
-            return Err(Error::Ungueltig(format!(
-                "Bewertung unvollständig: Element {} fehlt.",
-                el.id
-            )));
+        let soll = norm_id(&el.id);
+        let Some(b) = roh.elemente.iter().find(|b| norm_id(&b.element_id) == soll) else {
+            fehlend.push(el.id.clone());
+            continue;
         };
         let mut b = b.clone();
+        b.element_id = el.id.clone();
         b.max_be = el.max_be;
         if !b.vorschlag_be.is_finite() || b.vorschlag_be < 0.0 {
             hinweise.push(format!("{}: ungültiger Vorschlag, auf 0 gesetzt.", el.id));
@@ -293,16 +396,23 @@ pub fn bewertung_lesen(
         }
         elemente.push(b);
     }
+    if elemente.is_empty() {
+        return Err(Error::Ungueltig(format!(
+            "Bewertung unbrauchbar: kein Element von Aufgabe {} bewertet.",
+            aufgabe.nr
+        )));
+    }
     let summe = elemente.iter().map(|e| e.vorschlag_be).sum();
-    Ok((
-        BewertErgebnis {
+    Ok(BewertungGelesen {
+        ergebnis: BewertErgebnis {
             aufgabe: aufgabe.nr.clone(),
             elemente,
             summe_vorschlag: summe,
             hinweis_fuer_lehrkraft: roh.hinweis_fuer_lehrkraft.trim().to_string(),
         },
-        hinweise,
-    ))
+        korrekturen: hinweise,
+        fehlend,
+    })
 }
 
 #[cfg(test)]
@@ -353,21 +463,92 @@ mod tests {
             "summe_vorschlag": 4.5,
             "hinweis_fuer_lehrkraft": ""
         });
-        let (b, h) = bewertung_lesen(v.clone(), &aufgabe(), false).unwrap();
+        let g = bewertung_lesen(v.clone(), &aufgabe(), false).unwrap();
+        let (b, h) = (g.ergebnis, g.korrekturen);
+        assert!(g.fehlend.is_empty());
         assert_eq!(b.elemente[0].element_id, "2-1");
         assert_eq!(b.elemente[0].vorschlag_be, 1.0);
         assert_eq!(b.elemente[0].sicherheit, Sicherheit::Niedrig);
         assert_eq!(b.elemente[1].vorschlag_be, 2.0);
         assert_eq!(b.summe_vorschlag, 3.0);
         assert_eq!(h.len(), 2);
-        let (b, _) = bewertung_lesen(v, &aufgabe(), true).unwrap();
+        let b = bewertung_lesen(v, &aufgabe(), true).unwrap().ergebnis;
         assert_eq!(b.elemente[0].vorschlag_be, 1.5);
     }
 
     #[test]
-    fn fehlendes_element_ist_fehler() {
+    fn fehlendes_element_wird_gemeldet_statt_alles_zu_verwerfen() {
         let v = json!({ "elemente": [ { "element_id": "2-1", "vorschlag_be": 1 } ] });
+        let g = bewertung_lesen(v, &aufgabe(), false).unwrap();
+        assert_eq!(g.ergebnis.elemente.len(), 1);
+        assert_eq!(g.ergebnis.elemente[0].element_id, "2-1");
+        assert_eq!(g.fehlend, vec!["2-2".to_string()]);
+    }
+
+    #[test]
+    fn ohne_passendes_element_ist_fehler() {
+        let v = json!({ "elemente": [ { "element_id": "9-9", "vorschlag_be": 1 } ] });
         assert!(bewertung_lesen(v, &aufgabe(), false).is_err());
+    }
+
+    #[test]
+    fn element_ids_werden_tolerant_erkannt() {
+        // Gedankenstrich, Backticks, Großschreibung, Leerzeichen
+        let v = json!({ "elemente": [
+            { "element_id": "`2–1`", "vorschlag_be": 1 },
+            { "element_id": " 2 - 2 ", "vorschlag_be": 2 }
+        ] });
+        let g = bewertung_lesen(v, &aufgabe(), false).unwrap();
+        assert!(g.fehlend.is_empty(), "{:?}", g.fehlend);
+        assert_eq!(g.ergebnis.elemente[0].element_id, "2-1");
+        assert_eq!(g.ergebnis.elemente[1].element_id, "2-2");
+    }
+
+    #[test]
+    fn elemente_als_objekt_nach_schema() {
+        let v = json!({
+            "aufgabe": "2",
+            "elemente": {
+                "2-1": { "max_be": 2, "vorschlag_be": 2, "begruendung": "a", "beleg": "", "sicherheit": "hoch", "haengt_an_unsicherer_stelle": false },
+                "2-2": { "max_be": 2, "vorschlag_be": 1, "begruendung": "b", "beleg": "", "sicherheit": "mittel", "haengt_an_unsicherer_stelle": false }
+            },
+            "summe_vorschlag": 3,
+            "hinweis_fuer_lehrkraft": ""
+        });
+        let g = bewertung_lesen(v, &aufgabe(), false).unwrap();
+        assert!(g.fehlend.is_empty());
+        assert_eq!(g.ergebnis.summe_vorschlag, 3.0);
+        assert_eq!(g.ergebnis.elemente[1].begruendung, "b");
+    }
+
+    #[test]
+    fn schema_verlangt_jedes_element() {
+        let ids = vec!["1a-1".to_string(), "1a-2".to_string(), "1a-3".to_string()];
+        let s = bewertung_schema("1a", &ids);
+        let el = &s["properties"]["elemente"];
+        assert_eq!(el["type"], "object");
+        assert_eq!(el["required"], json!(ids));
+        for id in &ids {
+            assert!(el["properties"][id].is_object());
+        }
+    }
+
+    #[test]
+    fn trennstriche_werden_zusammengefuegt() {
+        let t = "stetiges u. angemessenes Wirtschaftswachs- tum • gerechte Einkommens- und Vermögensver- teilung. \
+                 Emmisio- nen, also den CO₂- Ausstoß. nicht zu- sätzlich ver- steuern muss. \
+                 berech-\nnet. ca. 3-4% Arbeitslose, E-Mail, Wirtschafts- u. Sozialpolitik, Ein- oder Ausfuhr.";
+        let r = trennungen_zusammenfuegen(t);
+        assert!(r.contains("Wirtschaftswachstum"), "{r}");
+        assert!(r.contains("Einkommens- und Vermögensverteilung"), "{r}");
+        assert!(r.contains("Emmisionen"), "{r}");
+        assert!(r.contains("CO₂- Ausstoß"), "{r}");
+        assert!(r.contains("zusätzlich versteuern"), "{r}");
+        assert!(r.contains("berechnet"), "{r}");
+        assert!(r.contains("3-4%"), "{r}");
+        assert!(r.contains("E-Mail"), "{r}");
+        assert!(r.contains("Wirtschafts- u. Sozialpolitik"), "{r}");
+        assert!(r.contains("Ein- oder Ausfuhr"), "{r}");
     }
 
     #[test]
