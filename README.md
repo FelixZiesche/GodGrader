@@ -248,6 +248,12 @@ Fragen Sie im Zweifel Ihren Administrator, wenn Sie GodGrader auf einem Schulrec
 **„Kein API-Schlüssel“ oder „Schlüssel ungültig“.** Tragen Sie den Schlüssel unter **Einstellungen** neu ein und
 klicken Sie auf **Verbindung prüfen**.
 
+**„Fehler 413: Downloaded image content cannot exceed 30MB“.** Die Seitenbilder waren zusammen zu groß für eine
+Anfrage. GodGrader verkleinert sie inzwischen vor dem Senden automatisch (längste Kante höchstens 2400 Pixel, alle
+zusammen höchstens 15 MB). Die Bilder in der Prüfansicht bleiben dabei in voller Qualität. Einfach die betroffenen
+Klausuren unter **Verarbeitung** noch einmal starten. Erscheint stattdessen „zu groß für eine Anfrage“, die Klausur beim
+Import auf zwei Klausuren aufteilen.
+
 **„Budget erreicht“.** Erhöhen Sie das Budget oben auf der Seite **Verarbeitung** (oder unter **Projekte → Bearbeiten**)
 und starten Sie erneut.
 

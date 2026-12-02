@@ -220,6 +220,19 @@ async fn lauf_trennung_kosten_fortsetzen() {
                     "Abschreib-Anfrage enthält Erwartungshorizont ({g})"
                 );
             }
+            // Seitenbilder gehen verkleinert raus (Grenze von OpenRouter)
+            for teil in body["messages"][1]["content"].as_array().unwrap() {
+                let Some(url) = teil["image_url"]["url"].as_str() else {
+                    continue;
+                };
+                let b64 = url.strip_prefix("data:image/jpeg;base64,").unwrap();
+                let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64)
+                    .unwrap();
+                let bild = image::load_from_memory(&bytes).unwrap();
+                assert!(
+                    bild.width().max(bild.height()) <= godgrader_core::scans::VERSAND_MAX_KANTE
+                );
+            }
         } else {
             assert!(!s.contains("data:image"), "Bewerten-Anfrage enthält Bild");
             assert!(s.contains("GEHEIMLÖSUNG"));
