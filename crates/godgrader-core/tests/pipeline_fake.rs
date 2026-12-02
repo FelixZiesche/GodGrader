@@ -339,6 +339,44 @@ async fn budget_haelt_an_und_fortsetzen_geht_weiter() {
 }
 
 #[tokio::test]
+async fn budget_aenderung_gilt_waehrend_des_laufs() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((paths, id, ks)) = projekt(dir.path(), None) else {
+        return;
+    };
+    let server = MockServer::start().await;
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(fake(bodies.clone()))
+        .mount(&server)
+        .await;
+    // Nach dem ersten Aufruf setzt die Lehrkraft ein Budget, das schon erreicht ist.
+    let (pp, pid) = (paths.clone(), id.clone());
+    let erg = pipeline::ausfuehren(
+        Projekt::open(&paths, &id).unwrap(),
+        client(&server),
+        konfig(false, 1),
+        ks.clone(),
+        Steuerung::neu(),
+        Arc::new(move |e: Ereignis| {
+            if let Ereignis::Kosten { .. } = e {
+                let p = Projekt::open(&pp, &pid).unwrap();
+                let mut m = p.meta().unwrap();
+                if m.budget_usd.is_none() {
+                    m.budget_usd = Some(0.005);
+                    p.save_meta(&m).unwrap();
+                }
+            }
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(erg.ende, Ende::Budget);
+    assert_eq!(bodies.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn abbrechen_laesst_schritte_offen() {
     let dir = tempfile::tempdir().unwrap();
     let Some((paths, id, ks)) = projekt(dir.path(), None) else {

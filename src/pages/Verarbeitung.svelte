@@ -5,7 +5,8 @@
   import { store } from '../lib/store.svelte'
   import { dollar } from '../lib/format'
   import Dialog from '../components/Dialog.svelte'
-  import type { Aufruf, KlausurFortschritt, PipelineEnde, PipelineMeldung, Schaetzung, Uebersicht } from '../lib/types'
+  import { beLesen } from '../lib/markierung'
+  import type { Aufruf, KlausurFortschritt, PipelineEnde, PipelineMeldung, ProjektMeta, Schaetzung, Uebersicht } from '../lib/types'
 
   const projekt = $derived(store.projekt)
   const slots = $derived(store.settings?.slots)
@@ -104,6 +105,50 @@
   })
   const prozent = $derived(fortschritt.gesamt ? Math.round((fortschritt.fertig / fortschritt.gesamt) * 100) : 0)
   const budgetProzent = $derived(ue?.budget ? Math.min(100, (ue.kosten_gesamt / ue.budget) * 100) : 0)
+
+  // Budget direkt hier ändern (statt unter „Projekte“ → Bearbeiten)
+  const budgetText = (v: number | null | undefined) => (v == null ? '' : v.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
+  let budgetEingabe = $state('')
+  let budgetAktiv = $state(false)
+  let budgetSpeichert = $state(false)
+  $effect(() => {
+    if (!budgetAktiv) budgetEingabe = budgetText(ue?.budget)
+  })
+  const budgetNeu = $derived(beLesen(budgetEingabe))
+  const budgetUngueltig = $derived(budgetEingabe.trim() !== '' && (budgetNeu == null || budgetNeu <= 0))
+  const budgetGeaendert = $derived(!budgetUngueltig && budgetNeu !== (ue?.budget ?? null))
+
+  async function budgetSetzen(wert: number | null) {
+    if (!projekt || budgetSpeichert) return
+    fehler = meldung = null
+    budgetSpeichert = true
+    try {
+      const m = await api.updateProject({ ...($state.snapshot(projekt) as ProjektMeta), budget_usd: wert })
+      const i = store.projekte.findIndex((p) => p.id === m.id)
+      if (i >= 0) store.projekte[i] = m
+      if (ue) ue.budget = m.budget_usd
+      if (schaetzung) schaetzung.budget = m.budget_usd
+      budgetAktiv = false
+      budgetEingabe = budgetText(m.budget_usd)
+      meldung =
+        m.budget_usd == null
+          ? 'Budget entfernt. Es gibt jetzt kein Kostenlimit mehr.'
+          : `Budget auf ${dollar(m.budget_usd)} gesetzt.${ue?.laeuft ? ' Das gilt ab sofort, auch für den laufenden Durchgang.' : ''}`
+    } catch (e) {
+      fehler = fehlertext(e)
+    } finally {
+      budgetSpeichert = false
+    }
+  }
+  function budgetSpeichern() {
+    if (budgetGeaendert) void budgetSetzen(budgetNeu)
+  }
+  /** Erhöht das Budget um `plus` Dollar (ohne Budget: ab den bisherigen Kosten). */
+  function budgetPlus(plus: number) {
+    if (!ue) return
+    const basis = ue.budget ?? ue.kosten_gesamt
+    void budgetSetzen(Math.round((basis + plus) * 100) / 100)
+  }
   const ohneSchwaerzen = $derived(!!projekt && !projekt.schwaerzen)
 
   async function vorbereiten() {
@@ -188,8 +233,32 @@
         <div class="balken" class:knapp={budgetProzent >= 80}><div style="width: {budgetProzent}%"></div></div>
         <span class="hinweis">Budget {dollar(ue.budget)}, noch {dollar(Math.max(0, ue.budget - ue.kosten_gesamt))}</span>
       {:else}
-        <span class="hinweis">Kein Budget gesetzt. Einstellbar unter „Projekte“ → Bearbeiten.</span>
+        <span class="hinweis">Kein Budget gesetzt, also kein Kostenlimit.</span>
       {/if}
+      <form class="budget" onsubmit={(e) => { e.preventDefault(); budgetSpeichern() }}>
+        <label for="budget-eingabe">Budget</label>
+        <input
+          id="budget-eingabe"
+          type="text"
+          inputmode="decimal"
+          placeholder="kein Limit"
+          bind:value={budgetEingabe}
+          onfocus={() => (budgetAktiv = true)}
+          onblur={() => { if (!budgetGeaendert) budgetAktiv = false }}
+          onkeydown={(e) => { if (e.key === 'Escape') { budgetAktiv = false; budgetEingabe = budgetText(ue?.budget) } }}
+          class:ungueltig={budgetUngueltig}
+          aria-invalid={budgetUngueltig}
+          title="Höchstbetrag in Dollar für dieses Projekt. Leer lassen für kein Limit."
+        />
+        <span>$</span>
+        {#if budgetGeaendert}
+          <button type="submit" class="primaer" disabled={budgetSpeichert}>{budgetSpeichert ? 'Speichert …' : 'Übernehmen'}</button>
+        {:else}
+          <button type="button" onclick={() => budgetPlus(1)} disabled={budgetSpeichert} title="Budget um 1 $ erhöhen">+1 $</button>
+          <button type="button" onclick={() => budgetPlus(5)} disabled={budgetSpeichert} title="Budget um 5 $ erhöhen">+5 $</button>
+        {/if}
+      </form>
+      {#if budgetUngueltig}<span class="hinweis rot">Bitte einen Betrag über 0 eingeben, z. B. 2,50. Leer heißt kein Limit.</span>{/if}
     </div>
     {#if slots}
       <div class="karte grau slots">
@@ -313,6 +382,11 @@
       {/if}
       {#if restBudget != null && schaetzung.kosten > restBudget}
         <p class="hinweis rot">Das restliche Budget ({dollar(Math.max(0, restBudget))}) reicht wahrscheinlich nicht. Der Lauf hält an, sobald es erreicht ist.</p>
+        <p>
+          <button onclick={() => schaetzung && budgetSetzen(Math.ceil((schaetzung.bisher + schaetzung.kosten_max) * 2) / 2)} disabled={budgetSpeichert}>
+            Budget auf {schaetzung ? dollar(Math.ceil((schaetzung.bisher + schaetzung.kosten_max) * 2) / 2) : ''} erhöhen
+          </button>
+        </p>
       {/if}
       {#if ohneSchwaerzen}
         <p class="hinweis rot">Schwärzen ist aus. Achten Sie darauf, dass auf den Scans keine Namen stehen.</p>
@@ -331,6 +405,11 @@
   .kosten { display: flex; flex-direction: column; gap: 6px; }
   .zwischen { justify-content: space-between; }
   .betrag { font-size: 18px; font-weight: 700; }
+  .budget { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+  .budget label { font-size: 13px; font-weight: 600; }
+  .budget input { width: 90px; text-align: right; }
+  .budget input.ungueltig { border-color: var(--akzent); }
+  .budget button { padding: 3px 9px; font-size: 13px; }
   .slots { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
   .slots .hinweis { display: inline-block; width: 100px; }
   .balken { height: 8px; border: 1px solid var(--schwarz); border-radius: var(--radius); overflow: hidden; }
