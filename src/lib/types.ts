@@ -376,5 +376,5 @@ export interface FeedbackZeile { klausur_id: string; text: string; ki_text: stri
 export interface FeedbackEintrag { klausur_id: string; bezeichnung: string; status: KlausurStatus; feedback: FeedbackZeile | null }
 export interface FeedbackErgebnis { erzeugt: number; fehler: string[]; kosten: number; budget_erreicht: boolean }
 
-export interface ExportOptionen { notenliste: boolean; korrekturboegen: boolean; sammeldatei: boolean; feedback: boolean; statistik: boolean }
+export interface ExportOptionen { notenliste: boolean; korrekturboegen: boolean; sammeldatei: boolean; feedback: boolean; statistik: boolean; loesungen: boolean }
 export interface ExportBericht { ordner: string; dateien: string[]; fehlend: string[]; ohne_feedback: string[] }

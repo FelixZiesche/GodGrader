@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::docx::{Doc, Run, Tabelle, Zelle, BREITE};
 use super::statistik::{self, KlausurZeile, Quote, Statistik};
 use crate::ewh::{be_text, ElementArt, Erwartungshorizont, Stufe};
+use crate::ki::speicher::BewertungZeile;
 use crate::projekt::{Projekt, ProjektMeta};
 use crate::scans::KlausurStatus;
 use crate::{Error, Result};
@@ -21,6 +22,8 @@ pub struct ExportOptionen {
     pub sammeldatei: bool,
     pub feedback: bool,
     pub statistik: bool,
+    /// Im Korrekturbogen bei fehlenden Punkten die erwartete Lösung zeigen.
+    pub loesungen: bool,
 }
 
 impl Default for ExportOptionen {
@@ -31,6 +34,7 @@ impl Default for ExportOptionen {
             sammeldatei: true,
             feedback: false,
             statistik: true,
+            loesungen: true,
         }
     }
 }
@@ -200,12 +204,180 @@ fn ergebnis_text(ewh: &Erwartungshorizont, z: &KlausurZeile) -> Vec<Run> {
 }
 
 /// Korrekturbogen einer Klausur.
+/// Markdown aus dem Erwartungshorizont als Word-Text: fett und kursiv,
+/// Aufzählungen mit „•“, Tabellenzeilen mit „ · “ zwischen den Zellen.
+fn md_runs(md: &str) -> Vec<Run> {
+    let md = md.replace("<br/>", "\n").replace("<br>", "\n");
+    let mut runs = Vec::new();
+    let mut leerzeile = false;
+    for zeile in md.lines() {
+        let z = zeile.trim();
+        if z.is_empty() {
+            leerzeile = true;
+            continue;
+        }
+        // Trennzeile einer Tabelle
+        if z.starts_with('|') && z.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
+            continue;
+        }
+        let z = if z.starts_with('|') {
+            z.trim_matches('|')
+                .split('|')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ")
+        } else if let Some(r) = ["- ", "* ", "+ "].iter().find_map(|p| z.strip_prefix(p)) {
+            format!("• {}", r.trim_start())
+        } else {
+            z.trim_start_matches('#').trim_start().to_string()
+        };
+        if !runs.is_empty() {
+            // Leerzeile = neuer Absatz
+            runs.push(Run::t(if leerzeile { "\n\n" } else { "\n" }));
+        }
+        leerzeile = false;
+        runs.extend(md_inline(&z));
+    }
+    runs
+}
+
+/// `**fett**` und `*kursiv*` innerhalb einer Zeile.
+fn md_inline(s: &str) -> Vec<Run> {
+    let ch: Vec<char> = s.chars().collect();
+    let mut aus = Vec::new();
+    let mut buf = String::new();
+    let (mut fett, mut kursiv) = (false, false);
+    let flush = |buf: &mut String, aus: &mut Vec<Run>, fett: bool, kursiv: bool| {
+        if !buf.is_empty() {
+            aus.push(Run {
+                text: std::mem::take(buf),
+                fett,
+                kursiv,
+                ..Default::default()
+            });
+        }
+    };
+    let mut i = 0;
+    while i < ch.len() {
+        let c = ch[i];
+        if c == '\\' && i + 1 < ch.len() {
+            buf.push(ch[i + 1]);
+            i += 2;
+            continue;
+        }
+        if c == '*' && ch.get(i + 1) == Some(&'*') {
+            flush(&mut buf, &mut aus, fett, kursiv);
+            fett = !fett;
+            i += 2;
+            continue;
+        }
+        if c == '*' {
+            let oeffnet = !kursiv && ch.get(i + 1).is_some_and(|n| !n.is_whitespace());
+            let schliesst = kursiv && i > 0 && !ch[i - 1].is_whitespace();
+            if oeffnet || schliesst {
+                flush(&mut buf, &mut aus, fett, kursiv);
+                kursiv = !kursiv;
+                i += 1;
+                continue;
+            }
+        }
+        buf.push(c);
+        i += 1;
+    }
+    flush(&mut buf, &mut aus, fett, kursiv);
+    aus
+}
+
+/// Für die Schüler: Was in den Teilaufgaben mit fehlenden Punkten erwartet
+/// war, je Bewertungselement mit BE und Anmerkung.
+fn erwartungen(d: &mut Doc, ewh: &Erwartungshorizont, bew: &[BewertungZeile]) {
+    let mut erste = true;
+    for a in &ewh.aufgaben {
+        let mut zeilen = Vec::new();
+        let mut erreicht = 0.0;
+        for e in &a.elemente {
+            let b = bew.iter().find(|b| b.element_id == e.id);
+            let f = b.and_then(|b| b.final_be).unwrap_or(0.0);
+            erreicht += f;
+            if f + 1e-9 >= e.max_be {
+                continue;
+            }
+            let anmerkung = b.map(anmerkung).unwrap_or_default();
+            let mut kriterium = vec![Run::f(e.titel.trim())];
+            kriterium.push(Run::t(format!(
+                "\n{} von {} BE",
+                be_text(f),
+                be_text(e.max_be)
+            )));
+            let erwartet = if e.text.trim().is_empty() {
+                vec![Run::k("siehe Kriterium")]
+            } else {
+                md_runs(&e.text)
+            };
+            zeilen.push(vec![
+                Zelle {
+                    runs: kriterium,
+                    ..Default::default()
+                },
+                Zelle {
+                    runs: erwartet,
+                    ..Default::default()
+                },
+                Zelle::t(anmerkung),
+            ]);
+        }
+        if zeilen.is_empty() {
+            continue;
+        }
+        if erste {
+            d.ueberschrift("Was erwartet war");
+            d.absatz_mit_naechstem(&[Run::k(
+                "Hier steht bei jeder Teilaufgabe, in der Punkte fehlen, was der Erwartungshorizont vorsieht.",
+            )]);
+            erste = false;
+        }
+        d.ueberschrift(&format!(
+            "Aufgabe {} ({} von {} BE)",
+            a.nr,
+            be_text(erreicht.min(a.max_be)),
+            be_text(a.max_be)
+        ));
+        let b_krit = 2500;
+        let b_anm = 2400;
+        d.tabelle(&Tabelle {
+            breiten: vec![b_krit, BREITE - b_krit - b_anm, b_anm],
+            kopf: vec![
+                Zelle::t("Kriterium"),
+                Zelle::t("Erwartet"),
+                Zelle::t("Anmerkung"),
+            ],
+            zeilen,
+            ..Default::default()
+        });
+    }
+}
+
+/// Randbemerkung der Lehrkraft, sonst die KI-Begründung, wenn die
+/// Lehrkraft den KI-Vorschlag übernommen hat.
+fn anmerkung(b: &BewertungZeile) -> String {
+    let k = b.kommentar.trim();
+    if !k.is_empty() {
+        return k.to_string();
+    }
+    if b.ki_be.is_some() && b.ki_be == b.final_be {
+        return b.begruendung.trim().to_string();
+    }
+    String::new()
+}
+
 pub fn korrekturbogen(
     p: &Projekt,
     ewh: &Erwartungshorizont,
     meta: &ProjektMeta,
     kid: &str,
     label: &str,
+    loesungen: bool,
 ) -> Result<Doc> {
     let k = p.klausur(kid)?;
     let bew = p.bewertungen(kid)?;
@@ -232,7 +404,9 @@ pub fn korrekturbogen(
             let kommentar = b.map(|b| b.kommentar.trim()).unwrap_or("");
             if f + 1e-9 < e.max_be {
                 let mut s = format!("{} ({}/{})", e.titel.trim(), be_text(f), be_text(e.max_be));
-                if !kommentar.is_empty() {
+                if loesungen {
+                    // Begründung und Lösung stehen ausführlich unter „Was erwartet war“
+                } else if !kommentar.is_empty() {
                     // Randbemerkung der Lehrkraft geht vor
                     s.push_str(&format!(": {kommentar}"));
                 } else if let Some(b) =
@@ -244,7 +418,7 @@ pub fn korrekturbogen(
                     s.push_str(&format!(": {}", b.begruendung.trim()));
                 }
                 gruende.push(s);
-            } else if !kommentar.is_empty() {
+            } else if !kommentar.is_empty() && !loesungen {
                 gruende.push(format!("{}: {kommentar}", e.titel.trim()));
             }
         }
@@ -272,7 +446,11 @@ pub fn korrekturbogen(
             Zelle::t("Aufgabe"),
             Zelle::t("max. BE"),
             Zelle::t("erreichte BE"),
-            Zelle::t("Kurzbegründung"),
+            Zelle::t(if loesungen {
+                "Punkte fehlen bei"
+            } else {
+                "Kurzbegründung"
+            }),
         ],
         zeilen,
         ..Default::default()
@@ -320,9 +498,14 @@ pub fn korrekturbogen(
         None,
     );
 
+    // Persönliche Rückmeldung gleich unter das Ergebnis, die Einzelheiten danach
     if let Some(f) = p.feedback(kid)?.filter(|f| !f.text.trim().is_empty()) {
         d.ueberschrift("Rückmeldung");
-        d.text(f.text.trim());
+        d.absatz(&md_runs(f.text.trim()));
+    }
+
+    if loesungen {
+        erwartungen(&mut d, ewh, &bew);
     }
     Ok(d)
 }
@@ -349,7 +532,7 @@ pub fn feedback_doc(
         Some(&k.bezeichnung),
     );
     d.leer();
-    d.text(f.text.trim());
+    d.absatz(&md_runs(f.text.trim()));
     Ok(Some(d))
 }
 
@@ -775,7 +958,7 @@ pub fn korrekturbogen_einzeln(p: &Projekt, kid: &str) -> Result<(String, Vec<u8>
     }
     let meta = p.meta()?;
     let label = bezeichnungs_label(p)?;
-    let d = korrekturbogen(p, &ewh, &meta, kid, label)?;
+    let d = korrekturbogen(p, &ewh, &meta, kid, label, true)?;
     let name = format!(
         "Korrekturbogen_{}_{}.docx",
         dateiname(&k.bezeichnung),
@@ -826,7 +1009,7 @@ pub fn exportieren(p: &Projekt, ordner: &Path, opt: &ExportOptionen) -> Result<E
     if opt.korrekturboegen || opt.sammeldatei {
         let mut sammel = Doc::neu();
         for (i, k) in freigegeben.iter().enumerate() {
-            let d = korrekturbogen(p, &ewh, &meta, &k.id, label)?;
+            let d = korrekturbogen(p, &ewh, &meta, &k.id, label, opt.loesungen)?;
             if opt.korrekturboegen {
                 schreiben(
                     ordner,
@@ -931,6 +1114,27 @@ mod export_tests {
     }
 
     #[test]
+    fn markdown_aus_dem_erwartungshorizont() {
+        let r = md_runs("**Ziel:** hoher *Beschäftigungsstand*\n- Quote 3 * 4\n| A | B |\n|---|---|\n| x | y |<br>Ende");
+        let text: String = r.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(
+            text,
+            "Ziel: hoher Beschäftigungsstand\n• Quote 3 * 4\nA · B\nx · y\nEnde"
+        );
+        assert!(r.iter().any(|r| r.fett && r.text == "Ziel:"));
+        assert!(r
+            .iter()
+            .any(|r| r.kursiv && r.text == "Beschäftigungsstand"));
+        assert!(!r.iter().any(|r| r.kursiv && r.text.contains("4")));
+        // Leerzeile bleibt als Absatz erhalten
+        let t: String = md_runs("**Stärken:** a\n\nTipp: b")
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect();
+        assert_eq!(t, "Stärken: a\n\nTipp: b");
+    }
+
+    #[test]
     fn einzelner_korrekturbogen_nur_freigegeben() {
         let dir = tempfile::tempdir().unwrap();
         let p = super::super::testdaten::projekt(dir.path());
@@ -979,6 +1183,24 @@ mod export_tests {
         assert!(kb.contains("Bewertungsraster Aufgabe 2"));
         assert!(kb.contains("Sie argumentieren sicher."));
         assert!(kb.contains("Indikator (1/2)"));
+        // Kompakter Erwartungshorizont: nur das Element mit fehlenden Punkten
+        assert!(kb.contains("Was erwartet war"));
+        assert!(kb.contains("Aufgabe 1 (3 von 4 BE)"));
+        assert_eq!(kb.matches("Lösung zu ").count(), 1);
+        assert!(kb.contains("1 von 2 BE"));
+        // Ohne Lösungen: Abschnitt fehlt
+        let ohne = dir.path().join("ohne");
+        exportieren(
+            &p,
+            &ohne,
+            &ExportOptionen {
+                loesungen: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let kb = docx_text(&ohne.join("Korrekturbogen_Edler_Kranich_11.1_Klausur.docx"));
+        assert!(!kb.contains("Was erwartet war") && !kb.contains("Lösung zu "));
         let sammel = docx_text(&ziel.join("Korrekturboegen_11.1_Klausur.docx"));
         assert!(sammel.contains("Kluger Dachs") && sammel.contains("w:type=\"page\""));
         let st = docx_text(&ziel.join("Statistik_11.1_Klausur.docx"));

@@ -198,8 +198,11 @@ geändert haben. Liegt der Anteil schlechter Noten über Ihrer Warnschwelle, ers
    können jeden Text frei ändern. Er wird gespeichert, sobald Sie das Feld verlassen.
 2. Wählen Sie, was exportiert werden soll:
    - **Notenliste** als Excel (mit einem Blatt „Statistik“) und als CSV
-   - **Korrekturbogen** je Klausur (Word): Tabelle mit Aufgabe, max. BE, erreichten BE und Kurzbegründung, Raster für den
-     AFB III, Summe, NP bzw. Note und am Ende die Rückmeldung
+   - **Korrekturbogen** je Klausur (Word): Tabelle mit Aufgabe, max. BE, erreichten BE und wo Punkte fehlen, Raster für
+     den AFB III, Summe, NP bzw. Note und die Rückmeldung. Danach folgt **„Was erwartet war“**: Für jede Teilaufgabe, in
+     der Punkte fehlen, steht dort je Bewertungselement die erwartete Lösung aus dem Erwartungshorizont, die erreichten
+     BE und Ihre Randbemerkung (oder die übernommene KI-Begründung). Elemente mit voller Punktzahl erscheinen dort nicht.
+     Schalten Sie **„Im Korrekturbogen zeigen, was erwartet war“** aus, wenn noch jemand nachschreibt.
    - **Alle Korrekturbögen in einer Datei** zum Drucken
    - **Rückmeldung** je Klausur (Word)
    - **Statistik** (Word)

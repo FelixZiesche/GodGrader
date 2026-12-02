@@ -21,7 +21,7 @@
 
   const merkKey = $derived(`godgrader.exportordner.${projekt?.id ?? ''}`)
   let ordner = $state('')
-  let optionen = $state<ExportOptionen>({ notenliste: true, korrekturboegen: true, sammeldatei: true, feedback: false, statistik: true })
+  let optionen = $state<ExportOptionen>({ notenliste: true, korrekturboegen: true, sammeldatei: true, feedback: false, statistik: true, loesungen: true })
   let exportiert = $state(false)
   let bericht = $state<ExportBericht | null>(null)
 
@@ -152,6 +152,9 @@
       <label><input type="checkbox" bind:checked={optionen.notenliste} /> Notenliste (Excel und CSV)</label>
       <label><input type="checkbox" bind:checked={optionen.korrekturboegen} /> Korrekturbogen je Klausur (Word)</label>
       <label><input type="checkbox" bind:checked={optionen.sammeldatei} /> Alle Korrekturbögen in einer Datei (Word)</label>
+      <label class="einger" title="Bei jeder Teilaufgabe mit fehlenden Punkten steht im Korrekturbogen, was der Erwartungshorizont vorsieht. Ausschalten, wenn noch jemand nachschreibt.">
+        <input type="checkbox" bind:checked={optionen.loesungen} disabled={!optionen.korrekturboegen && !optionen.sammeldatei} /> Im Korrekturbogen zeigen, was erwartet war (bei fehlenden Punkten)
+      </label>
       <label><input type="checkbox" bind:checked={optionen.feedback} /> Rückmeldung je Klausur (Word)</label>
       <label><input type="checkbox" bind:checked={optionen.statistik} /> Statistik (Word)</label>
     </div>
@@ -246,6 +249,7 @@
 
 <style>
   section { margin-bottom: 14px; }
+  .einger { margin-left: 24px; }
   .warnung { margin-bottom: 12px; }
   h2 { font-size: 15px; margin: 0; }
   .zwischen { justify-content: space-between; }
