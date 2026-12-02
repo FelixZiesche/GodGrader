@@ -4,7 +4,8 @@
   import { store } from '../lib/store.svelte'
   import Seitenansicht from '../components/Seitenansicht.svelte'
   import { beLesen, stuecke } from '../lib/markierung'
-  import type { BewertungZeile, Element, Erwartungshorizont, KlausurInfo, ProtokollEintrag, PruefDaten } from '../lib/types'
+  import { entziffern, unklareStellen, type UnklareStelle } from '../lib/entziffern'
+  import type { BewertungZeile, Element, Erwartungshorizont, KlausurInfo, ProjektMeta, ProtokollEintrag, PruefDaten } from '../lib/types'
 
   type Eintrag = { nr: string; el: Element; b: BewertungZeile | undefined }
 
@@ -34,6 +35,8 @@
   let zeigeAbschrift = $state(true)
   let zeigeRand = $state(true)
   let hover = $state<string | null>(null)
+  // Aufgabenweise korrigieren: '' = ganze Klausur, sonst Aufgabennummer
+  let aufgabeFest = $state('')
 
   const STATUS: Record<string, string> = { offen: 'offen', vorkorrigiert: 'vorkorrigiert', in_pruefung: 'in Prüfung', freigegeben: 'freigegeben' }
   const be = (x: number | null | undefined) => (x == null ? '–' : String(x).replace('.', ','))
@@ -47,6 +50,10 @@
   const abweichung = (b: BewertungZeile | undefined) => !!b && b.zweit_be != null && b.ki_be != null && Math.abs(b.zweit_be - b.ki_be) >= 1
   const istUnsicher = (e: Eintrag) => !e.b || e.b.ki_be == null || e.b.unsicher || e.b.sicherheit === 'niedrig' || abweichung(e.b)
   const sichtbar = $derived(nurUnsicher ? alle.filter(istUnsicher) : alle)
+  /** Was rechts angezeigt und mit J/K durchlaufen wird. */
+  const imBlick = $derived(aufgabeFest ? sichtbar.filter((e) => e.nr === aufgabeFest) : sichtbar)
+  const stellen = $derived(unklareStellen(abschriftText))
+  const istFolgefehler = (t: string | undefined) => !!t && /^\s*folgefehler/i.test(t)
   const anzahlUnsicher = $derived(alle.filter(istUnsicher).length)
   const gewaehlt = $derived(alle.find((e) => e.el.id === auswahl) ?? null)
   const wert = (e: Eintrag) => e.b?.final_be ?? e.b?.ki_be ?? null
@@ -104,6 +111,12 @@
       } catch {
         /* egal */
       }
+      try {
+        const f = localStorage.getItem(`pruefen-aufgabe-${projekt.id}`) ?? ''
+        aufgabeFest = ewh?.aufgaben.some((a) => a.nr === f) ? f : ''
+      } catch {
+        /* egal */
+      }
       const erste = klausuren.find((k) => k.status === 'vorkorrigiert' || k.status === 'in_pruefung') ?? klausuren[0]
       await waehle(klausuren.some((k) => k.id === gemerkt) ? gemerkt! : (erste?.id ?? null))
     } catch (e) {
@@ -129,7 +142,13 @@
     }
     daten = await api.pruefdaten(projekt.id, id)
     seite = 0
-    const erstes = (nurUnsicher ? alle.filter(istUnsicher) : alle).find((e) => !e.b?.bestaetigt) ?? alle[0]
+    ersteAuswaehlen()
+  }
+
+  /** Erstes unbestätigtes Element (im gewählten Ausschnitt) auswählen. */
+  function ersteAuswaehlen() {
+    const pool = (nurUnsicher ? alle.filter(istUnsicher) : alle).filter((e) => !aufgabeFest || e.nr === aufgabeFest)
+    const erstes = pool.find((e) => !e.b?.bestaetigt) ?? pool[0] ?? alle.find((e) => !aufgabeFest || e.nr === aufgabeFest) ?? alle[0]
     auswahl = erstes?.el.id ?? null
   }
 
@@ -206,9 +225,54 @@
   }
 
   function weiter(d: number) {
-    const i = sichtbar.findIndex((e) => e.el.id === auswahl)
-    const j = Math.min(sichtbar.length - 1, Math.max(0, (i < 0 ? 0 : i + d)))
-    if (sichtbar[j]) void auswaehlen(sichtbar[j].el.id)
+    const i = imBlick.findIndex((e) => e.el.id === auswahl)
+    const j = Math.min(imBlick.length - 1, Math.max(0, (i < 0 ? 0 : i + d)))
+    if (imBlick[j]) void auswaehlen(imBlick[j].el.id)
+  }
+
+  function aufgabeFestSetzen(nr: string) {
+    aufgabeFest = nr
+    try {
+      if (projekt) localStorage.setItem(`pruefen-aufgabe-${projekt.id}`, nr)
+    } catch {
+      /* egal */
+    }
+    ersteAuswaehlen()
+  }
+
+  async function halbeUmschalten(an: boolean) {
+    if (!projekt) return
+    fehler = null
+    try {
+      const m = await api.updateProject({ ...($state.snapshot(projekt) as ProjektMeta), halbe_be: an })
+      const i = store.projekte.findIndex((p) => p.id === m.id)
+      if (i >= 0) store.projekte[i] = m
+      meldung = an
+        ? 'Halbe BE sind jetzt erlaubt. Damit die KI auch halbe BE vorschlägt, die Aufgabe neu bewerten lassen.'
+        : 'Nur noch ganze BE.'
+    } catch (e) {
+      fehler = fehlertext(e)
+    }
+  }
+
+  async function stelleUebernehmen(st: UnklareStelle, wort: string) {
+    if (!wort.trim() || freigegeben) return
+    const neu = entziffern(abschriftText, st, wort)
+    if (neu === abschriftText) return
+    abschriftText = neu
+    abschriftGeaendert = true
+    await abschriftSichern()
+    if (!unklareStellen(abschriftText).length) meldung = 'Alles entziffert. Jetzt „Diese Aufgabe neu bewerten“ klicken, damit die KI mit dem richtigen Text bewertet.'
+  }
+
+  async function kommentarSpeichern(e: Eintrag, text: string) {
+    if (!projekt || !kid || freigegeben) return
+    if (text.trim() === (e.b?.kommentar ?? '')) return
+    try {
+      uebernehmen(await api.kommentarSetzen(projekt.id, kid, e.el.id, text))
+    } catch (err) {
+      fehler = fehlertext(err)
+    }
   }
 
   // ---------- BE setzen ----------
@@ -232,9 +296,17 @@
     }
     await setzen(e, w, true)
     // zum nächsten unbestätigten Element
-    const i = sichtbar.findIndex((x) => x.el.id === e.el.id)
-    const naechstes = [...sichtbar.slice(i + 1), ...sichtbar.slice(0, i)].find((x) => !x.b?.bestaetigt)
+    const i = imBlick.findIndex((x) => x.el.id === e.el.id)
+    const naechstes = [...imBlick.slice(i + 1), ...imBlick.slice(0, i)].find((x) => !x.b?.bestaetigt)
     if (naechstes) void auswaehlen(naechstes.el.id)
+    else if (aufgabeFest && kIndex < klausuren.length - 1) {
+      // Aufgabenweise: diese Aufgabe ist hier fertig, weiter zum nächsten Schüler
+      const naechsteK = klausuren[kIndex + 1]
+      await waehle(naechsteK.id)
+      meldung = `Aufgabe ${aufgabeFest} fertig. Weiter mit ${naechsteK.bezeichnung}.`
+    } else if (aufgabeFest) {
+      meldung = `Aufgabe ${aufgabeFest} ist bei allen Klausuren durch.`
+    }
   }
 
   /** BE direkt in der Randspalte eintippen („2“, „1,5“). */
@@ -351,6 +423,7 @@
     />
     <span class="mmax">/ {be(e.el.max_be)}</span>
     {#if geaendert(e.b)}<span class="mki">KI {be(e.b?.ki_be)}</span>{/if}
+    {#if e.b?.kommentar}<span class="mkom" title="Randbemerkung: {e.b.kommentar}">✎</span>{/if}
     {#if e.b?.bestaetigt}<span class="mok">✓</span>{/if}
   </span>
 {/snippet}
@@ -387,7 +460,15 @@
         </div>
       {/if}
       <div class="zeile">
+        <label class="zeile filter" title="Aufgabenweise: alle Schüler bei einer Aufgabe nacheinander">
+          Korrigieren:
+          <select value={aufgabeFest} onchange={(e) => aufgabeFestSetzen(e.currentTarget.value)} aria-label="Korrigieren nach">
+            <option value="">ganze Klausur</option>
+            {#each ewh.aufgaben as a (a.nr)}<option value={a.nr}>nur Aufgabe {a.nr} (alle Schüler)</option>{/each}
+          </select>
+        </label>
         <label class="zeile filter"><input type="checkbox" bind:checked={nurUnsicher} /> nur Unsicheres ({anzahlUnsicher})</label>
+        <label class="zeile filter" title="Halbe BE für dieses Projekt erlauben"><input type="checkbox" checked={halbe} disabled={freigegeben} onchange={(e) => halbeUmschalten(e.currentTarget.checked)} /> halbe BE</label>
         {#if freigegeben}
           <button onclick={zuruecknehmen}>Freigabe zurücknehmen</button>
         {:else}
@@ -441,12 +522,6 @@
                     aria-label="Abschrift Aufgabe {aufgabe.nr}"
                     placeholder="Keine Antwort abgeschrieben."
                   ></textarea>
-                  {#if abschrift?.unsicher.length}
-                    <div class="stellen">
-                      <span class="hinweis">Unsichere Stellen:</span>
-                      {#each abschrift.unsicher as u, i (i)}<span class="chip">{u}</span>{/each}
-                    </div>
-                  {/if}
                 </div>
               {/if}
               {#if zeigeRand}
@@ -481,6 +556,30 @@
                 </div>
               {/if}
             </div>
+            {#if stellen.length}
+              <details class="entziffern" open>
+                <summary>Unklare Stellen ({stellen.length}): bitte im Scan nachsehen und entziffern</summary>
+                {#each stellen as st, i (`${st.start}-${st.marke}`)}
+                  <div class="stelle">
+                    <span class="kontext">{st.davor}<mark>{st.marke}</mark>{st.danach}</span>
+                    <span class="zeile eingabe">
+                      <input
+                        id="entz-{i}"
+                        type="text"
+                        placeholder={st.vermutung || 'Wort eingeben'}
+                        disabled={freigegeben}
+                        aria-label="Entziffertes Wort für {st.marke}"
+                        onkeydown={(ev) => ev.key === 'Enter' && stelleUebernehmen(st, ev.currentTarget.value)}
+                      />
+                      <button disabled={freigegeben} onclick={() => stelleUebernehmen(st, (document.getElementById(`entz-${i}`) as HTMLInputElement | null)?.value ?? '')}>übernehmen</button>
+                      {#if st.vermutung}
+                        <button class="leise" disabled={freigegeben} title="Die Vermutung der KI stimmt" onclick={() => stelleUebernehmen(st, st.vermutung)}>„{st.vermutung}“ stimmt</button>
+                      {/if}
+                    </span>
+                  </div>
+                {/each}
+              </details>
+            {/if}
             <div class="zeile">
               <button class:primaer={bearbeitet[aufgabe.nr] || abschriftGeaendert} onclick={neuBewerten} disabled={!!neuBewertet || freigegeben}>
                 {neuBewertet === aufgabe.nr ? 'Bewertet neu …' : 'Diese Aufgabe neu bewerten'}
@@ -502,7 +601,7 @@
         <section class="spalte rechts">
           <p class="hinweis tasten">J/K: nächstes/voriges · 0–9: BE{halbe ? ' · Komma: +0,5' : ''} · Enter: bestätigen</p>
           {#each ewh.aufgaben as a (a.nr)}
-            {@const eintraege = sichtbar.filter((e) => e.nr === a.nr)}
+            {@const eintraege = imBlick.filter((e) => e.nr === a.nr)}
             {#if eintraege.length}
               <div class="aufgabe">
                 <div class="zeile zwischen akopf">
@@ -534,6 +633,7 @@
                         KI: <strong>{be(e.b.ki_be)}</strong>
                         <span class="sicher {e.b.sicherheit}">{e.b.sicherheit}</span>
                         {#if e.b.unsicher}<span class="sicher niedrig">hängt an unsicherer Stelle</span>{/if}
+                        {#if istFolgefehler(e.b.begruendung)}<span class="sicher folge" title="Der Fehler stammt aus einem früheren Schritt und wurde nur einmal abgezogen">Folgefehler</span>{/if}
                         {#if e.b.zweit_be != null}
                           <span class:abw={abweichung(e.b)}>· Zweitmeinung: {be(e.b.zweit_be)}</span>
                         {/if}
@@ -543,6 +643,20 @@
                       {#if abweichung(e.b) && e.b.zweit_begruendung}<p class="begr abw">Zweitmeinung: {e.b.zweit_begruendung}</p>{/if}
                     {:else}
                       <p class="hinweis">Kein KI-Vorschlag. Bitte selbst bewerten.</p>
+                    {/if}
+                    {#if e.el.id === auswahl || e.b?.kommentar}
+                      <input
+                        class="kommentar"
+                        id="kom-{e.el.id}"
+                        type="text"
+                        placeholder="Randbemerkung (kommt in Korrekturbogen und Feedback)"
+                        value={e.b?.kommentar ?? ''}
+                        disabled={freigegeben}
+                        aria-label="Randbemerkung zu {e.el.titel || e.el.id}"
+                        onclick={(ev) => ev.stopPropagation()}
+                        onkeydown={(ev) => ev.key === 'Enter' && ev.currentTarget.blur()}
+                        onchange={(ev) => kommentarSpeichern(e, ev.currentTarget.value)}
+                      />
                     {/if}
                     <div class="zeile wahlbe">
                       {#each stufen(e.el.max_be) as v (v)}
@@ -629,6 +743,17 @@
   .mki { color: var(--grau-4); }
   .mok { font-weight: 700; }
   .ohne { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .mkom { font-weight: 700; }
+  .entziffern { border: 1px solid var(--akzent); border-radius: var(--radius); padding: 6px 8px; }
+  .entziffern summary { cursor: pointer; font-size: 13px; color: var(--akzent); font-weight: 600; }
+  .stelle { display: flex; flex-direction: column; gap: 3px; padding: 6px 0; border-bottom: 1px solid var(--grau-2); }
+  .stelle:last-child { border-bottom: 0; }
+  .kontext { font-size: 13px; }
+  .kontext mark { background: var(--grau-2); color: var(--akzent); font-weight: 600; padding: 0 2px; }
+  .eingabe { gap: 4px; flex-wrap: wrap; }
+  .eingabe input { width: 160px; }
+  .kommentar { width: 100%; margin-top: 6px; font-size: 12px; }
+  .sicher.folge { border-color: var(--schwarz); font-weight: 600; }
   .aufgabentext summary, .nz summary { cursor: pointer; color: var(--grau-4); font-size: 13px; }
   .aufgabentext p { white-space: pre-wrap; font-size: 13px; margin: 4px 0 0; }
   .nz pre { white-space: pre-wrap; font-family: inherit; font-size: 13px; background: var(--grau-1); padding: 8px; }

@@ -289,6 +289,8 @@ export interface BewertungZeile {
   zweit_begruendung: string | null
   final_be: number | null
   bestaetigt: boolean
+  /** Randbemerkung der Lehrkraft */
+  kommentar: string
 }
 
 export interface Schritt {

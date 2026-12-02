@@ -120,6 +120,22 @@
     }
   }
 
+  /** Noch nicht angefasste Klausuren mit dem Maßstab der Lehrkraft neu bewerten. */
+  async function massstabNeu() {
+    if (!projekt || !ue) return
+    fehler = meldung = null
+    try {
+      const ids = await api.massstabNeuVorbereiten(projekt.id)
+      await lade()
+      if (!ue) return
+      for (const k of ue.klausuren) auswahl[k.id] = ids.includes(k.id)
+      await vorbereiten()
+      meldung = `${ids.length === 1 ? '1 Klausur wird' : `${ids.length} Klausuren werden`} mit Ihrem Maßstab neu bewertet. Bereits bearbeitete Klausuren bleiben unverändert.`
+    } catch (e) {
+      fehler = fehlertext(e)
+    }
+  }
+
   async function starten() {
     if (!projekt) return
     startOffen = false
@@ -206,6 +222,11 @@
           {schaetzt ? 'Schätzt …' : gewaehlt.length === 1 ? '1 Klausur verarbeiten' : `${gewaehlt.length} Klausuren verarbeiten`}
         </button>
         <span class="hinweis">Fertige Schritte werden übersprungen. Fehlgeschlagene laufen erneut.</span>
+        <button
+          onclick={massstabNeu}
+          disabled={schaetzt}
+          title="Die KI bekommt Ihre bestätigten Bewertungen als Beispiele und bewertet alle Klausuren neu, die Sie noch nicht angefasst haben."
+        >Mit meinem Maßstab neu bewerten</button>
       {/if}
     </div>
 

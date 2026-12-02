@@ -69,6 +69,7 @@ export const api = {
   pipelineUebersicht: (projectId: string) => invoke<Uebersicht>('pipeline_uebersicht', { projectId }),
   kostenSchaetzen: (projectId: string, klausurIds: string[]) =>
     invoke<Schaetzung>('kosten_schaetzen', { projectId, klausurIds }),
+  massstabNeuVorbereiten: (projectId: string) => invoke<string[]>('massstab_neu_vorbereiten', { projectId }),
   pipelineStarten: (projectId: string, klausurIds: string[]) =>
     invoke<void>('pipeline_starten', { projectId, klausurIds }),
   pipelineAnhalten: (projectId: string) => invoke<void>('pipeline_anhalten', { projectId }),
@@ -83,6 +84,8 @@ export const api = {
   pruefdaten: (projectId: string, klausurId: string) => invoke<PruefDaten>('pruefdaten', { projectId, klausurId }),
   beSetzen: (projectId: string, klausurId: string, elementId: string, be: number, bestaetigt: boolean) =>
     invoke<PruefDaten>('be_setzen', { projectId, klausurId, elementId, be, bestaetigt }),
+  kommentarSetzen: (projectId: string, klausurId: string, elementId: string, text: string) =>
+    invoke<PruefDaten>('kommentar_setzen', { projectId, klausurId, elementId, text }),
   bestaetigungAufheben: (projectId: string, klausurId: string, elementId: string) =>
     invoke<PruefDaten>('bestaetigung_aufheben', { projectId, klausurId, elementId }),
   freigeben: (projectId: string, klausurId: string) => invoke<PruefDaten>('freigeben', { projectId, klausurId }),

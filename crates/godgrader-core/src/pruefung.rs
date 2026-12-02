@@ -24,6 +24,12 @@ CREATE TABLE IF NOT EXISTS protokoll (
 CREATE INDEX IF NOT EXISTS protokoll_klausur ON protokoll(klausur_id);
 ";
 
+/// Randbemerkung der Lehrkraft je Element (landet im Korrekturbogen und im
+/// Feedback).
+pub(crate) const SCHEMA_V6: &str = "
+ALTER TABLE bewertungen ADD COLUMN kommentar TEXT NOT NULL DEFAULT '';
+";
+
 fn db(e: rusqlite::Error) -> Error {
     Error::Ungueltig(format!("Projektdatenbank: {e}"))
 }
@@ -226,6 +232,46 @@ impl Projekt {
         Ok(())
     }
 
+    /// Randbemerkung der Lehrkraft zu einem Element setzen (leer löscht sie).
+    pub fn kommentar_setzen(
+        &self,
+        kid: &str,
+        ewh: &Erwartungshorizont,
+        element_id: &str,
+        text: &str,
+    ) -> Result<()> {
+        self.nicht_freigegeben(kid)?;
+        let (nr, el) = element(ewh, element_id).ok_or_else(|| {
+            Error::Ungueltig(format!(
+                "Element {element_id} gibt es im Erwartungshorizont nicht."
+            ))
+        })?;
+        let text = text.trim();
+        let n = self
+            .conn()
+            .execute(
+                "UPDATE bewertungen SET kommentar = ?3 WHERE klausur_id = ?1 AND element_id = ?2",
+                params![kid, element_id, text],
+            )
+            .map_err(db)?;
+        if n == 0 && !text.is_empty() {
+            let reihenfolge = ewh
+                .aufgaben
+                .iter()
+                .find(|a| a.nr == nr)
+                .and_then(|a| a.elemente.iter().position(|e| e.id == element_id))
+                .unwrap_or(0) as i64;
+            self.conn()
+                .execute(
+                    "INSERT INTO bewertungen (klausur_id, element_id, aufgabe, max_be, kommentar, reihenfolge)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![kid, element_id, nr, el.max_be, text, reihenfolge],
+                )
+                .map_err(db)?;
+        }
+        Ok(())
+    }
+
     /// Bestätigung eines Elements zurücknehmen (BE bleiben stehen).
     pub fn bestaetigung_aufheben(&self, kid: &str, element_id: &str) -> Result<()> {
         self.nicht_freigegeben(kid)?;
@@ -340,6 +386,7 @@ mod tests {
             &paths,
             ProjektMeta {
                 titel: "T".into(),
+                halbe_be: false,
                 ..Default::default()
             },
         )
@@ -351,6 +398,100 @@ mod tests {
             )
             .unwrap();
         (p, "k1".into())
+    }
+
+    fn ki_bewertung(p: &Projekt, kid: &str, be: [f64; 2]) {
+        let b = BewertErgebnis {
+            aufgabe: "1".into(),
+            elemente: (0..2)
+                .map(|i| ElementBewertung {
+                    element_id: format!("1-{}", i + 1),
+                    max_be: 2.0,
+                    vorschlag_be: be[i],
+                    begruendung: "KI".into(),
+                    beleg: String::new(),
+                    sicherheit: Sicherheit::Hoch,
+                    haengt_an_unsicherer_stelle: false,
+                })
+                .collect(),
+            summe_vorschlag: be.iter().sum(),
+            hinweis_fuer_lehrkraft: String::new(),
+        };
+        p.bewertung_speichern(kid, &b, false).unwrap();
+    }
+
+    #[test]
+    fn kommentar_auch_ohne_ki_bewertung() {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, k) = projekt(dir.path());
+        let e = ewh();
+        p.kommentar_setzen(&k, &e, "1-2", "  Quelle fehlt  ")
+            .unwrap();
+        let b = p.bewertungen(&k).unwrap();
+        assert_eq!(b[0].kommentar, "Quelle fehlt");
+        assert_eq!(b[0].ki_be, None);
+        // KI-Bewertung danach überschreibt die Bemerkung nicht
+        ki_bewertung(&p, &k, [1.0, 1.0]);
+        let b = p.bewertungen(&k).unwrap();
+        let z = b.iter().find(|b| b.element_id == "1-2").unwrap();
+        assert_eq!((z.kommentar.as_str(), z.ki_be), ("Quelle fehlt", Some(1.0)));
+        p.kommentar_setzen(&k, &e, "1-2", "").unwrap();
+        assert!(p
+            .bewertungen(&k)
+            .unwrap()
+            .iter()
+            .all(|b| b.kommentar.is_empty()));
+    }
+
+    #[test]
+    fn massstab_aus_bestaetigten_klausuren() {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, k1) = projekt(dir.path());
+        let e = ewh();
+        for (id, r) in [("k2", 1), ("k3", 2)] {
+            p.conn()
+                .execute(
+                    "INSERT INTO klausuren (id, bezeichnung, reihenfolge) VALUES (?1, 'x', ?2)",
+                    params![id, r],
+                )
+                .unwrap();
+        }
+        for k in ["k1", "k2", "k3"] {
+            p.conn()
+                .execute(
+                    "INSERT INTO abschriften (klausur_id, aufgabe, text, ki_text) VALUES (?1, '1', ?2, ?2)",
+                    params![k, format!("Antwort {k}")],
+                )
+                .unwrap();
+            ki_bewertung(&p, k, [2.0, 1.0]);
+        }
+        // Noch kein Maßstab
+        assert!(p
+            .massstab_beispiele("1", &["1-1".into(), "1-2".into()], "k3", 3)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            p.massstab_kandidaten().unwrap(),
+            (vec!["k1".into(), "k2".into(), "k3".into()], 0)
+        );
+        // k1 vollständig bestätigt, mit Korrektur der Lehrkraft
+        p.be_setzen(&k1, &e, "1-1", 1.0, true).unwrap();
+        p.be_setzen(&k1, &e, "1-2", 1.0, true).unwrap();
+        p.kommentar_setzen(&k1, &e, "1-1", "Beleg fehlt").unwrap();
+        // k2 nur teilweise bestätigt: kein Beispiel, aber auch kein Kandidat mehr
+        p.be_setzen("k2", &e, "1-1", 2.0, true).unwrap();
+        let ids = vec!["1-1".to_string(), "1-2".to_string()];
+        let b = p.massstab_beispiele("1", &ids, "k3", 3).unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].abschrift, "Antwort k1");
+        assert_eq!(
+            b[0].elemente[0],
+            ("1-1".into(), 1.0, Some(2.0), "Beleg fehlt".into())
+        );
+        assert_eq!(b[0].korrekturen(), 1);
+        // eigene Klausur nie als Beispiel
+        assert!(p.massstab_beispiele("1", &ids, "k1", 3).unwrap().is_empty());
+        assert_eq!(p.massstab_kandidaten().unwrap(), (vec!["k3".into()], 2));
     }
 
     #[test]

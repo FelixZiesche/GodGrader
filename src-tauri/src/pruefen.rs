@@ -46,6 +46,19 @@ pub fn be_setzen(
 }
 
 #[tauri::command]
+pub fn kommentar_setzen(
+    state: State<'_, AppState>,
+    project_id: String,
+    klausur_id: String,
+    element_id: String,
+    text: String,
+) -> Result<PruefDaten> {
+    let (p, ewh) = mit_ewh(&state, &project_id)?;
+    p.kommentar_setzen(&klausur_id, &ewh, &element_id, &text)?;
+    p.pruefdaten(&klausur_id, &ewh)
+}
+
+#[tauri::command]
 pub fn bestaetigung_aufheben(
     state: State<'_, AppState>,
     project_id: String,
@@ -119,7 +132,9 @@ pub async fn aufgabe_neu_bewerten(
     klausur_id: String,
     aufgabe: String,
 ) -> Result<PruefDaten> {
-    let konfig = crate::ki::konfig(&state)?;
+    let mut konfig = crate::ki::konfig(&state)?;
+    // Die Lehrkraft hat bewusst „neu bewerten“ geklickt: nicht mehr warten.
+    konfig.unklar_schwelle = None;
     let client = state.client(true)?;
     let (p, _) = mit_ewh(&state, &project_id)?;
     if p.klausur_status(&klausur_id)? == godgrader_core::scans::KlausurStatus::Freigegeben {

@@ -229,15 +229,23 @@ pub fn korrekturbogen(
         for e in &a.elemente {
             let b = bew.iter().find(|b| b.element_id == e.id);
             let f = b.and_then(|b| b.final_be).unwrap_or(0.0);
+            let kommentar = b.map(|b| b.kommentar.trim()).unwrap_or("");
             if f + 1e-9 < e.max_be {
                 let mut s = format!("{} ({}/{})", e.titel.trim(), be_text(f), be_text(e.max_be));
-                // KI-Begründung nur, wenn die Lehrkraft den Vorschlag übernommen hat
-                if let Some(b) =
-                    b.filter(|b| b.ki_be == Some(f) && !b.begruendung.trim().is_empty())
+                if !kommentar.is_empty() {
+                    // Randbemerkung der Lehrkraft geht vor
+                    s.push_str(&format!(": {kommentar}"));
+                } else if let Some(b) =
+                    // KI-Begründung nur, wenn die Lehrkraft den Vorschlag übernommen hat
+                    b.filter(|b| {
+                        b.ki_be == Some(f) && !b.begruendung.trim().is_empty()
+                    })
                 {
                     s.push_str(&format!(": {}", b.begruendung.trim()));
                 }
                 gruende.push(s);
+            } else if !kommentar.is_empty() {
+                gruende.push(format!("{}: {kommentar}", e.titel.trim()));
             }
         }
         let text = if gruende.is_empty() {

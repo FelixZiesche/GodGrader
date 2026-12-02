@@ -8,7 +8,7 @@
 
   const leer = (): ProjektMeta => ({
     id: '', titel: '', lerngruppe: '', datum: new Date().toISOString().slice(0, 10), stufe: 'oberstufe',
-    halbe_be: false, schwaerzen: true, budget_usd: null, warnschwelle_prozent: null, erstellt: '', geaendert: '',
+    halbe_be: true, schwaerzen: true, budget_usd: null, warnschwelle_prozent: null, erstellt: '', geaendert: '',
   })
 
   let formOffen = $state(false)

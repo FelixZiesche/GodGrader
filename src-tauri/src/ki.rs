@@ -7,7 +7,7 @@ use godgrader_core::ki::ewh_hilfe;
 use godgrader_core::ki::pipeline::{self, Ereignis, LaufErgebnis, PipelineKonfig, Steuerung};
 use godgrader_core::ki::prompts::{self, PromptArt, PromptVorlage, Vorlagen};
 use godgrader_core::ki::schaetzung::{self, Schaetzung};
-use godgrader_core::ki::speicher::Aufruf;
+use godgrader_core::ki::speicher::{Aufruf, SchrittArt};
 use godgrader_core::ki::uebersicht::{self, Uebersicht};
 use godgrader_core::models::ModelCache;
 use godgrader_core::projekt::Projekt;
@@ -34,6 +34,8 @@ pub(crate) fn konfig(state: &AppState) -> Result<PipelineKonfig> {
         zdr_only: s.zdr_only,
         parallel: s.parallelism as usize,
         vorlagen: Vorlagen::laden(&state.paths)?,
+        unklar_schwelle: Some(pipeline::UNKLAR_SCHWELLE),
+        massstab: true,
     })
 }
 
@@ -146,6 +148,39 @@ pub fn pipeline_starten(
         );
     });
     Ok(())
+}
+
+/// „Mit meinem Maßstab neu bewerten“: setzt die Bewertung aller noch nicht
+/// angefassten Klausuren zurück und gibt ihre IDs zurück. Danach startet die
+/// Oberfläche den Lauf wie gewohnt (mit Kostenschätzung).
+#[tauri::command]
+pub fn massstab_neu_vorbereiten(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<Vec<String>> {
+    if laeuft(&state, &project_id) {
+        return Err(Error::Ungueltig(
+            "Für dieses Projekt läuft bereits eine Verarbeitung.".into(),
+        ));
+    }
+    let p = Projekt::open(&state.paths, &project_id)?;
+    let (kandidaten, mit_massstab) = p.massstab_kandidaten()?;
+    if mit_massstab == 0 {
+        return Err(Error::Ungueltig(
+            "Noch kein Maßstab: Bitte zuerst mindestens eine Klausur in der Prüfansicht korrigieren und bestätigen.".into(),
+        ));
+    }
+    if kandidaten.is_empty() {
+        return Err(Error::Ungueltig(
+            "Alle Klausuren sind schon von Ihnen bearbeitet. Es gibt nichts neu zu bewerten."
+                .into(),
+        ));
+    }
+    for kid in &kandidaten {
+        p.schritte_loeschen(kid, SchrittArt::Bewerten, None)?;
+        p.schritte_loeschen(kid, SchrittArt::Zweitmeinung, None)?;
+    }
+    Ok(kandidaten)
 }
 
 #[tauri::command]
