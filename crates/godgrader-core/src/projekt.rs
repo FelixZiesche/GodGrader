@@ -10,7 +10,7 @@ use crate::ewh::{Erwartungshorizont, Stufe};
 use crate::paths::AppPaths;
 use crate::{Error, Result};
 
-const SCHEMA_VERSION: i32 = 5;
+const SCHEMA_VERSION: i32 = 6;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -40,7 +40,7 @@ impl Default for ProjektMeta {
             lerngruppe: String::new(),
             datum: String::new(),
             stufe: Stufe::Oberstufe,
-            halbe_be: false,
+            halbe_be: true,
             schwaerzen: true,
             budget_usd: None,
             warnschwelle_prozent: None,
@@ -115,6 +115,11 @@ impl Projekt {
         if v < 5 {
             self.conn
                 .execute_batch(crate::ki::feedback::SCHEMA_V5)
+                .map_err(db)?;
+        }
+        if v < 6 {
+            self.conn
+                .execute_batch(crate::pruefung::SCHEMA_V6)
                 .map_err(db)?;
         }
         if v < SCHEMA_VERSION {

@@ -132,6 +132,9 @@ pub fn nutzertext(p: &Projekt, ewh: &Erwartungshorizont, kid: &str) -> Result<St
             if let Some(b) = b.filter(|b| b.ki_be == Some(f) && !b.begruendung.trim().is_empty()) {
                 t.push_str(&format!(": {}", b.begruendung.trim()));
             }
+            if let Some(k) = b.map(|b| b.kommentar.trim()).filter(|k| !k.is_empty()) {
+                t.push_str(&format!(" (Anmerkung der Lehrkraft: {k})"));
+            }
             t.push('\n');
         }
         if let Some(ab) = abschriften.iter().find(|x| x.aufgabe == a.nr) {
@@ -327,6 +330,8 @@ mod tests {
             zdr_only: false,
             parallel: 2,
             vorlagen: Vorlagen::standard(),
+            unklar_schwelle: None,
+            massstab: false,
         };
         let erg = erzeugen(
             p,

@@ -133,12 +133,21 @@ Ein Projekt ist eine Klausur für eine Lerngruppe, zum Beispiel „11.1 Soziale 
 
 Sie können die App während der Verarbeitung offen lassen und nebenbei schon prüfen.
 
+Hat eine Abschrift drei oder mehr unklare Stellen, bewertet die KI diese Aufgabe noch nicht. Sie sehen dann in der
+Prüfansicht „Wartet auf Sie“. Entziffern Sie die Stellen und klicken Sie auf **Diese Aufgabe neu bewerten**.
+
+**Mit meinem Maßstab neu bewerten:** Korrigieren und bestätigen Sie zuerst zwei oder drei Klausuren selbst. Dann
+klicken Sie diesen Knopf. Die KI bekommt Ihre Bewertungen als Beispiele und bewertet alle Klausuren neu, die Sie noch
+nicht angefasst haben.
+
 ### Schritt 5: Prüfen und freigeben (Seite „Prüfen“)
 
 Hier entscheiden Sie. Die Ansicht hat drei Spalten:
 
 - **links** das Seitenbild (Zoom mit Strg + Mausrad, Verschieben mit der Maus),
-- **Mitte** die Abschrift der gewählten Aufgabe (Fehler der KI können Sie direkt korrigieren),
+- **Mitte** die Abschrift der gewählten Aufgabe (Fehler der KI können Sie direkt korrigieren) und daneben
+  **BE im Text**: die Stellen, für die die KI Punkte gegeben hat, mit den BE direkt dahinter. Die BE können Sie dort
+  überschreiben. Beide lassen sich oben ein- und ausblenden,
 - **rechts** die Bewertungselemente mit dem KI-Vorschlag, der Begründung und dem Beleg aus der Antwort.
 
 **Rot markiert** sind unsichere Stellen: Die KI war sich nicht sicher, die Handschrift war schwer lesbar oder die
@@ -158,6 +167,18 @@ Statistik und Export. Mit **Freigabe zurücknehmen** können Sie später noch et
 **Änderungsprotokoll** festgehalten.
 
 Hat die KI eine Aufgabe falsch verstanden, korrigieren Sie die Abschrift und klicken Sie auf **Diese Aufgabe neu bewerten**.
+
+Weitere Hilfen in der Prüfansicht:
+
+- **Unklare Stellen:** Wörter, die die KI nicht sicher lesen konnte, stehen in einer Liste. Schauen Sie im Scan nach,
+  tippen Sie das Wort ein und klicken Sie auf **übernehmen**.
+- **Randbemerkung:** Beim gewählten Element können Sie eine kurze Bemerkung eintippen. Sie erscheint im
+  Korrekturbogen und fließt in das Feedback ein.
+- **Korrigieren: nur Aufgabe …** zeigt nur eine Aufgabe. Nach dem letzten Bestätigen geht es automatisch zum nächsten
+  Schüler, immer bei derselben Aufgabe.
+- **halbe BE** schaltet halbe Punkte für das Projekt ein oder aus.
+- **Folgefehler:** Rechnet ein Schüler mit einem eigenen falschen Zwischenergebnis richtig weiter, zieht die KI den
+  Fehler nur einmal ab und markiert das mit „Folgefehler“.
 
 ### Schritt 6: Statistik (Seite „Statistik“)
 

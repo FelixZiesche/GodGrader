@@ -41,6 +41,26 @@ pub struct PipelineKonfig {
     pub zdr_only: bool,
     pub parallel: usize,
     pub vorlagen: Vorlagen,
+    /// Ab so vielen unklaren Stellen ([?…?], [unleserlich]) in einer
+    /// Abschrift wartet die Bewertung, bis die Lehrkraft entziffert hat.
+    /// `None`: immer bewerten (z. B. „Diese Aufgabe neu bewerten“).
+    pub unklar_schwelle: Option<usize>,
+    /// Bewertungen der Lehrkraft aus anderen Klausuren als Maßstab mitgeben.
+    pub massstab: bool,
+}
+
+/// Standard: ab 3 unklaren Stellen erst entziffern lassen.
+pub const UNKLAR_SCHWELLE: usize = 3;
+
+/// Höchstens so viele Maßstab-Beispiele je Anfrage.
+const MASSSTAB_BEISPIELE: usize = 3;
+
+/// Zählt die unklaren Stellen einer Abschrift.
+pub fn unklare_stellen(text: &str) -> usize {
+    use std::sync::LazyLock;
+    static RE: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\[\?[^\]\n]*?\?\]|\[unleserlich\]").expect("Regex"));
+    RE.find_iter(text).count()
 }
 
 impl PipelineKonfig {
@@ -454,15 +474,39 @@ async fn bewerten(
         );
         return Ok(());
     }
+    if let Some(schwelle) = ctx.konfig.unklar_schwelle {
+        let n = unklare_stellen(&abschrift);
+        if n >= schwelle {
+            return Err(Abbruch::Fehler(Error::Ungueltig(format!(
+                "Wartet auf Sie: {n} unklare Stellen in der Abschrift. Bitte bei „Unklare Stellen“ entziffern und dann „Diese Aufgabe neu bewerten“ klicken."
+            ))));
+        }
+    }
     let tokens = (abschrift.chars().count() as f64 / 3.2) as u64;
     let slot = ctx.konfig.slots.get(kind);
     let info = ctx.konfig.info(kind);
     let schaetzung = schaetzung::kosten_bewerten(aufgabe, tokens, slot, info);
+    let nummern: Vec<String> = ctx.ewh.aufgaben.iter().map(|a| a.nr.clone()).collect();
+    let mut vorher = Vec::new();
+    for nr in super::anfragen::fruehere_teilaufgaben(&nummern, &aufgabe.nr) {
+        if let Some(t) = ctx.projekt().abschrift_text(kid, nr)? {
+            vorher.push((nr.clone(), t));
+        }
+    }
+    let beispiele = if ctx.konfig.massstab && !zweit {
+        let ids: Vec<String> = ba.elemente.iter().map(|e| e.id.clone()).collect();
+        ctx.projekt()
+            .massstab_beispiele(&aufgabe.nr, &ids, kid, MASSSTAB_BEISPIELE)?
+    } else {
+        vec![]
+    };
     let anfrage = BewertAnfrage {
         aufgabe: ba,
         abschrift,
         stufe: ctx.ewh.stufe,
         halbe_be: ctx.meta.halbe_be,
+        vorher,
+        beispiele,
     };
     let body = anfrage.body(
         &ctx.konfig.vorlagen.bewerten,
@@ -683,4 +727,19 @@ pub async fn ausfuehren(
         fehler: ctx.fehler.load(Ordering::SeqCst),
         kosten,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn unklare_stellen_zaehlen() {
+        assert_eq!(
+            super::unklare_stellen("Das [?wirkt?] und [unleserlich] sowie [?x?]."),
+            3
+        );
+        assert_eq!(
+            super::unklare_stellen("[durchgestrichen] [Skizze: Kurve] 3-4%"),
+            0
+        );
+    }
 }

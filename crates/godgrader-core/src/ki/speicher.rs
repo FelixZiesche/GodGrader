@@ -167,6 +167,28 @@ pub struct BewertungZeile {
     pub zweit_begruendung: Option<String>,
     pub final_be: Option<f64>,
     pub bestaetigt: bool,
+    /// Randbemerkung der Lehrkraft.
+    #[serde(default)]
+    pub kommentar: String,
+}
+
+/// Eine von der Lehrkraft vollständig bestätigte Aufgabe einer anderen
+/// Klausur: Beispiel für ihren Bewertungsmaßstab.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MassstabBeispiel {
+    pub abschrift: String,
+    /// (element_id, BE der Lehrkraft, KI-Vorschlag, Randbemerkung)
+    pub elemente: Vec<(String, f64, Option<f64>, String)>,
+}
+
+impl MassstabBeispiel {
+    /// Anzahl Elemente, bei denen die Lehrkraft vom KI-Vorschlag abwich.
+    pub fn korrekturen(&self) -> usize {
+        self.elemente
+            .iter()
+            .filter(|(_, f, k, _)| k.is_none_or(|k| (k - f).abs() > 1e-9))
+            .count()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -459,7 +481,7 @@ impl Projekt {
             .conn()
             .prepare(
                 "SELECT element_id, aufgabe, max_be, ki_be, begruendung, beleg, sicherheit, unsicher,
-                        zweit_be, zweit_begruendung, final_be, bestaetigt
+                        zweit_be, zweit_begruendung, final_be, bestaetigt, kommentar
                  FROM bewertungen WHERE klausur_id = ?1 ORDER BY aufgabe, reihenfolge",
             )
             .map_err(db)?;
@@ -478,12 +500,129 @@ impl Projekt {
                     zweit_begruendung: r.get(9)?,
                     final_be: r.get(10)?,
                     bestaetigt: r.get(11)?,
+                    kommentar: r.get(12)?,
                 })
             })
             .map_err(db)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(db)?;
         Ok(v)
+    }
+
+    /// Beispiele für den Maßstab der Lehrkraft bei einer Aufgabe: andere
+    /// Klausuren, in denen alle Elemente dieser Aufgabe bestätigt sind.
+    /// Bevorzugt werden Klausuren, in denen die Lehrkraft die KI korrigiert hat.
+    pub fn massstab_beispiele(
+        &self,
+        aufgabe: &str,
+        element_ids: &[String],
+        ausser_klausur: &str,
+        max: usize,
+    ) -> Result<Vec<MassstabBeispiel>> {
+        let mut st = self
+            .conn()
+            .prepare(
+                "SELECT b.klausur_id, b.element_id, b.final_be, b.ki_be, b.bestaetigt, b.kommentar
+                 FROM bewertungen b JOIN klausuren k ON k.id = b.klausur_id
+                 WHERE b.aufgabe = ?1 AND b.klausur_id != ?2
+                 ORDER BY k.reihenfolge, k.erstellt, b.reihenfolge",
+            )
+            .map_err(db)?;
+        let zeilen = st
+            .query_map(params![aufgabe, ausser_klausur], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<f64>>(2)?,
+                    r.get::<_, Option<f64>>(3)?,
+                    r.get::<_, bool>(4)?,
+                    r.get::<_, String>(5)?,
+                ))
+            })
+            .map_err(db)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(db)?;
+        let mut klausuren: Vec<String> = Vec::new();
+        for z in &zeilen {
+            if !klausuren.contains(&z.0) {
+                klausuren.push(z.0.clone());
+            }
+        }
+        let mut aus = Vec::new();
+        for kid in klausuren {
+            let mut elemente = Vec::new();
+            for id in element_ids {
+                let Some(z) = zeilen.iter().find(|z| z.0 == kid && &z.1 == id) else {
+                    break;
+                };
+                let Some(f) = z.2.filter(|_| z.4) else {
+                    break;
+                };
+                elemente.push((id.clone(), f, z.3, z.5.clone()));
+            }
+            if elemente.len() != element_ids.len() {
+                continue;
+            }
+            let Some(abschrift) = self.abschrift_text(&kid, aufgabe)? else {
+                continue;
+            };
+            if abschrift.trim().is_empty() {
+                continue;
+            }
+            aus.push(MassstabBeispiel {
+                abschrift,
+                elemente,
+            });
+        }
+        // stabil: Klausuren mit Korrekturen der Lehrkraft zuerst
+        aus.sort_by_key(|b| std::cmp::Reverse(b.korrekturen().min(1)));
+        aus.truncate(max);
+        Ok(aus)
+    }
+
+    /// Für „Mit meinem Maßstab neu bewerten“: Klausuren, die noch nicht
+    /// angefasst wurden (nicht freigegeben, keine BE, Bestätigung oder
+    /// Bemerkung der Lehrkraft, aber schon KI-Bewertungen), und die Zahl der
+    /// Klausuren mit mindestens einer Bestätigung (Maßstab vorhanden).
+    pub fn massstab_kandidaten(&self) -> Result<(Vec<String>, usize)> {
+        let mut st = self
+            .conn()
+            .prepare(
+                "SELECT k.id,
+                        SUM(CASE WHEN b.final_be IS NOT NULL OR b.bestaetigt = 1 OR b.kommentar != '' THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN b.bestaetigt = 1 THEN 1 ELSE 0 END),
+                        COUNT(b.element_id)
+                 FROM klausuren k LEFT JOIN bewertungen b ON b.klausur_id = k.id
+                 WHERE k.status != 'freigegeben'
+                 GROUP BY k.id ORDER BY k.reihenfolge, k.erstellt",
+            )
+            .map_err(db)?;
+        let zeilen = st
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<i64>>(1)?.unwrap_or(0),
+                    r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                    r.get::<_, i64>(3)?,
+                ))
+            })
+            .map_err(db)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(db)?;
+        let kandidaten = zeilen
+            .iter()
+            .filter(|z| z.3 > 0 && z.1 == 0)
+            .map(|z| z.0.clone())
+            .collect();
+        let mit_massstab: usize = self
+            .conn()
+            .query_row(
+                "SELECT COUNT(DISTINCT klausur_id) FROM bewertungen WHERE bestaetigt = 1",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(db)? as usize;
+        Ok((kandidaten, mit_massstab))
     }
 
     pub fn aufruf_protokollieren(&self, a: &Aufruf) -> Result<()> {

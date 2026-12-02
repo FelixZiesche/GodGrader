@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 use super::prompts::fuellen;
 use super::schema;
+use super::speicher::MassstabBeispiel;
 use crate::ewh::{be_text, Aufgabe, ElementArt, Erwartungshorizont, Stufe};
 use crate::models::ModelInfo;
 use crate::slots::SlotConfig;
@@ -191,6 +192,39 @@ pub struct BewertAnfrage {
     pub abschrift: String,
     pub stufe: Stufe,
     pub halbe_be: bool,
+    /// Abschriften früherer Teilaufgaben derselben Hauptaufgabe (Nummer,
+    /// Text), damit das Modell Folgefehler erkennt („2b“ rechnet mit dem
+    /// Ergebnis aus „2a“ weiter). Werden nicht bewertet.
+    pub vorher: Vec<(String, String)>,
+    /// Von der Lehrkraft bestätigte Bewertungen derselben Aufgabe bei
+    /// anderen Schülern: ihr Maßstab.
+    pub beispiele: Vec<MassstabBeispiel>,
+}
+
+/// Längste Abschrift eines Maßstab-Beispiels (Zeichen), damit die Anfrage
+/// nicht ausufert.
+const BEISPIEL_MAX_ZEICHEN: usize = 1500;
+
+/// Hauptnummer einer Aufgabe: „1a“ → „1“, „3.2“ → „3“, „4“ → „4“.
+pub fn hauptnummer(nr: &str) -> String {
+    nr.trim()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect()
+}
+
+/// Frühere Teilaufgaben derselben Hauptaufgabe in der Reihenfolge des
+/// Erwartungshorizonts.
+pub fn fruehere_teilaufgaben<'a>(nummern: &'a [String], nr: &str) -> Vec<&'a String> {
+    let h = hauptnummer(nr);
+    if h.is_empty() {
+        return vec![];
+    }
+    nummern
+        .iter()
+        .take_while(|n| n.as_str() != nr)
+        .filter(|n| hauptnummer(n) == h)
+        .collect()
 }
 
 pub fn stufe_text(s: Stufe) -> &'static str {
@@ -242,6 +276,55 @@ impl BewertAnfrage {
             ));
         }
         t.push_str("\nAndere sachlich richtige Lösungen sind gleichwertig.\n");
+        let vorher: Vec<_> = self
+            .vorher
+            .iter()
+            .filter(|(_, text)| !text.trim().is_empty())
+            .collect();
+        if !vorher.is_empty() {
+            t.push_str(
+                "\n## Frühere Teilaufgaben desselben Schülers (nur zum Erkennen von Folgefehlern, nicht bewerten)\n",
+            );
+            for (nr, text) in vorher {
+                t.push_str(&format!("\n### Aufgabe {}\n\n{}\n", nr, text.trim()));
+            }
+        }
+        if !self.beispiele.is_empty() {
+            t.push_str("\n## Maßstab der Lehrkraft: so hat sie diese Aufgabe bei anderen Schülern bewertet\n");
+            t.push_str("Übernimm ihre Strenge und Auslegung. Bewertet wird aber nur die Abschrift unten.\n");
+            for (i, b) in self.beispiele.iter().enumerate() {
+                let mut ab: String = b
+                    .abschrift
+                    .trim()
+                    .chars()
+                    .take(BEISPIEL_MAX_ZEICHEN)
+                    .collect();
+                if b.abschrift.trim().chars().count() > BEISPIEL_MAX_ZEICHEN {
+                    ab.push_str(" […]");
+                }
+                t.push_str(&format!(
+                    "\n### Beispiel {}\n\nAntwort:\n{}\n\nBewertung der Lehrkraft:\n",
+                    i + 1,
+                    ab
+                ));
+                for (id, f, ki, kommentar) in &b.elemente {
+                    let titel = a
+                        .elemente
+                        .iter()
+                        .find(|e| &e.id == id)
+                        .map(|e| e.titel.trim())
+                        .unwrap_or("");
+                    t.push_str(&format!("- `{}` {}: {} BE", id, titel, be_text(*f)));
+                    if let Some(k) = ki.filter(|k| (k - f).abs() > 1e-9) {
+                        t.push_str(&format!(" (KI hatte {} BE vorgeschlagen)", be_text(k)));
+                    }
+                    if !kommentar.trim().is_empty() {
+                        t.push_str(&format!(" – Anmerkung: {}", kommentar.trim()));
+                    }
+                    t.push('\n');
+                }
+            }
+        }
         t.push_str(&format!(
             "\n## Abschrift der Schülerantwort zu Aufgabe {}\n\n{}\n",
             a.nr,
@@ -356,6 +439,11 @@ mod tests {
             abschrift: "Die Antwort".into(),
             stufe: Stufe::Oberstufe,
             halbe_be: false,
+            vorher: vec![("0a".into(), "Vorherige Rechnung 42".into())],
+            beispiele: vec![MassstabBeispiel {
+                abschrift: "Beispielantwort XY".into(),
+                elemente: vec![("1a-1".into(), 2.0, Some(4.0), "zu knapp".into())],
+            }],
         };
         let p = ModellParameter::aus(&SlotConfig::default_for(SlotKind::Bewerten), None);
         let body = b.body(
@@ -373,7 +461,27 @@ mod tests {
             .all(|m| m["content"].is_string()));
         assert!(s.contains("GEHEIMLÖSUNG") && s.contains("Die Antwort"));
         assert!(s.contains("nur ganze BE"));
+        assert!(s.contains("Folgefehler") && s.contains("Vorherige Rechnung 42"));
+        assert!(
+            s.contains("Beispielantwort XY")
+                && s.contains("KI hatte 4 BE")
+                && s.contains("zu knapp")
+        );
         assert_eq!(body["provider"]["zdr"], true);
+    }
+
+    #[test]
+    fn fruehere_teilaufgaben_fuer_folgefehler() {
+        let n: Vec<String> = ["1a", "1b", "2a", "2b", "2c", "3", "10a"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(hauptnummer("2b"), "2");
+        assert_eq!(hauptnummer("10a"), "10");
+        assert_eq!(fruehere_teilaufgaben(&n, "2c"), vec!["2a", "2b"]);
+        assert!(fruehere_teilaufgaben(&n, "2a").is_empty());
+        assert!(fruehere_teilaufgaben(&n, "3").is_empty());
+        assert_eq!(fruehere_teilaufgaben(&n, "1b"), vec!["1a"]);
     }
 
     #[test]
