@@ -5,6 +5,7 @@
   import Seitenansicht from '../components/Seitenansicht.svelte'
   import { beLesen, stuecke } from '../lib/markierung'
   import { entziffern, unklareStellen, type UnklareStelle } from '../lib/entziffern'
+  import { mdZuHtml } from '../lib/markdown'
   import type { BewertungZeile, Element, Erwartungshorizont, KlausurInfo, ProjektMeta, ProtokollEintrag, PruefDaten } from '../lib/types'
 
   type Eintrag = { nr: string; el: Element; b: BewertungZeile | undefined }
@@ -34,6 +35,7 @@
   // Ansicht: Abschrift und Randspalte (markierter Text mit BE) ein-/ausblenden
   let zeigeAbschrift = $state(true)
   let zeigeRand = $state(true)
+  let zeigeEwh = $state(false)
   let hover = $state<string | null>(null)
   // Aufgabenweise korrigieren: '' = ganze Klausur, sonst Aufgabennummer
   let aufgabeFest = $state('')
@@ -65,9 +67,16 @@
   const aufgabeEintraege = $derived(gewaehlt ? alle.filter((e) => e.nr === gewaehlt.nr) : [])
   const rand = $derived(stuecke(abschriftText, aufgabeEintraege.map((e) => ({ id: e.el.id, beleg: e.b?.beleg ?? '' }))))
   const eintrag = (id: string) => alle.find((e) => e.el.id === id)
+  const anzahlPaneele = $derived([zeigeAbschrift, zeigeRand, zeigeEwh].filter(Boolean).length)
   const mitteSpalte = $derived(
-    zeigeAbschrift && zeigeRand ? 'minmax(440px, 1.6fr)' : zeigeAbschrift || zeigeRand ? 'minmax(260px, 0.9fr)' : 'max-content',
+    anzahlPaneele === 3 ? 'minmax(600px, 2.2fr)' : anzahlPaneele === 2 ? 'minmax(440px, 1.6fr)' : anzahlPaneele === 1 ? 'minmax(260px, 0.9fr)' : 'max-content',
   )
+  /** Erwartungshorizont der gewählten Aufgabe als HTML (Lösung, sonst die Elemente). */
+  const ewhHtml = $derived.by(() => {
+    if (!aufgabe) return ''
+    if (aufgabe.loesung.trim()) return mdZuHtml(aufgabe.loesung)
+    return mdZuHtml(aufgabe.elemente.map((e) => `**${e.titel || e.id}** (${be(e.max_be)} BE)\n${e.text}`).join('\n\n'))
+  })
   const kurz = (t: string) => (t.length > 28 ? t.slice(0, 26).trimEnd() + ' …' : t)
   const geaendert = (b: BewertungZeile | undefined) => !!b && b.final_be != null && b.ki_be != null && b.final_be !== b.ki_be
 
@@ -76,15 +85,17 @@
       const a = JSON.parse(localStorage.getItem('pruefen-ansicht') ?? '{}')
       if (typeof a.abschrift === 'boolean') zeigeAbschrift = a.abschrift
       if (typeof a.rand === 'boolean') zeigeRand = a.rand
+      if (typeof a.ewh === 'boolean') zeigeEwh = a.ewh
     } catch {
       /* egal */
     }
   }
-  function umschalten(was: 'abschrift' | 'rand') {
+  function umschalten(was: 'abschrift' | 'rand' | 'ewh') {
     if (was === 'abschrift') zeigeAbschrift = !zeigeAbschrift
-    else zeigeRand = !zeigeRand
+    else if (was === 'rand') zeigeRand = !zeigeRand
+    else zeigeEwh = !zeigeEwh
     try {
-      localStorage.setItem('pruefen-ansicht', JSON.stringify({ abschrift: zeigeAbschrift, rand: zeigeRand }))
+      localStorage.setItem('pruefen-ansicht', JSON.stringify({ abschrift: zeigeAbschrift, rand: zeigeRand, ewh: zeigeEwh }))
     } catch {
       /* egal */
     }
@@ -498,16 +509,19 @@
               <button class="schalter" class:an={zeigeRand} aria-pressed={zeigeRand} onclick={() => umschalten('rand')} title="Text mit den BE der KI ein- oder ausblenden">
                 {zeigeRand ? '▾' : '▸'} BE im Text
               </button>
+              <button class="schalter" class:an={zeigeEwh} aria-pressed={zeigeEwh} onclick={() => umschalten('ewh')} title="Erwartungshorizont zur gewählten Aufgabe ein- oder ausblenden">
+                {zeigeEwh ? '▾' : '▸'} Erwartungshorizont
+              </button>
             </div>
           </div>
           {#if gewaehlt && aufgabe}
-            {#if zeigeAbschrift || zeigeRand}
+            {#if anzahlPaneele}
               <details class="aufgabentext">
                 <summary>Aufgabentext</summary>
                 <p>{aufgabe.text}</p>
               </details>
             {/if}
-            <div class="paneele" class:zwei={zeigeAbschrift && zeigeRand}>
+            <div class="paneele" style="grid-template-columns: repeat({Math.max(1, anzahlPaneele)}, minmax(0, 1fr))">
               {#if zeigeAbschrift}
                 <div class="paneel">
                   <div class="zeile zwischen">
@@ -555,6 +569,24 @@
                   {/if}
                 </div>
               {/if}
+              {#if zeigeEwh}
+                <div class="paneel">
+                  <div class="zeile zwischen">
+                    <h3>Erwartungshorizont {aufgabe.nr}</h3>
+                    <span class="hinweis">{be(aufgabe.max_be)} BE</span>
+                  </div>
+                  <div class="ewhtext" aria-label="Erwartungshorizont Aufgabe {aufgabe.nr}">
+                    <!-- eigener Inhalt, in mdZuHtml escaped -->
+                    {@html ewhHtml}
+                    {#if gewaehlt && aufgabe.loesung.trim()}
+                      <div class="ewhelement">
+                        <strong>Gewählt: {gewaehlt.el.titel || gewaehlt.el.id} (max. {be(gewaehlt.el.max_be)} BE)</strong>
+                        {#if gewaehlt.el.text.trim()}{@html mdZuHtml(gewaehlt.el.text)}{/if}
+                      </div>
+                    {/if}
+                  </div>
+                </div>
+              {/if}
             </div>
             {#if stellen.length}
               <details class="entziffern" open>
@@ -586,7 +618,7 @@
               </button>
               {#if bearbeitet[aufgabe.nr]}<span class="hinweis">Abschrift geändert. Neu bewerten setzt die Bestätigungen dieser Aufgabe zurück.</span>{/if}
             </div>
-            {#if nichtZugeordnet && (zeigeAbschrift || zeigeRand)}
+            {#if nichtZugeordnet && anzahlPaneele}
               <details class="nz">
                 <summary>Nicht zugeordneter Text</summary>
                 <pre>{nichtZugeordnet.text}</pre>
@@ -727,7 +759,6 @@
   .schalter { font-size: 12px; padding: 2px 8px; }
   .schalter.an { background: var(--schwarz); color: var(--weiss); }
   .paneele { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; gap: 10px; }
-  .paneele.zwei { grid-template-columns: 1fr 1fr; }
   .paneel { display: flex; flex-direction: column; gap: 6px; min-height: 0; min-width: 0; }
   .paneel textarea { flex: 1; min-height: 240px; resize: none; font-size: 14px; line-height: 1.55; }
   .randtext { flex: 1; min-height: 240px; overflow: auto; white-space: pre-wrap; font-size: 14px; line-height: 1.9; border: 1px solid var(--grau-3); border-radius: var(--radius); padding: 6px 8px; }
@@ -744,6 +775,13 @@
   .mok { font-weight: 700; }
   .ohne { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
   .mkom { font-weight: 700; }
+  .ewhtext { flex: 1; min-height: 240px; overflow: auto; font-size: 13px; line-height: 1.5; border: 1px solid var(--grau-3); border-radius: var(--radius); padding: 6px 8px; background: var(--grau-1); }
+  .ewhtext :global(p) { margin: 0 0 8px; }
+  .ewhtext :global(ul) { margin: 0 0 8px; padding-left: 18px; }
+  .ewhtext :global(table) { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 0 0 8px; font-size: 12px; }
+  .ewhtext :global(th), .ewhtext :global(td) { border: 1px solid var(--grau-3); padding: 3px 5px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+  .ewhtext :global(th) { background: var(--grau-2); }
+  .ewhelement { border-top: 1px solid var(--grau-3); margin-top: 8px; padding-top: 6px; }
   .entziffern { border: 1px solid var(--akzent); border-radius: var(--radius); padding: 6px 8px; }
   .entziffern summary { cursor: pointer; font-size: 13px; color: var(--akzent); font-weight: 600; }
   .stelle { display: flex; flex-direction: column; gap: 3px; padding: 6px 0; border-bottom: 1px solid var(--grau-2); }

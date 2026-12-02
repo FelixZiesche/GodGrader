@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
     "tauri": "tauri",
-    "test:ui": "node --experimental-strip-types --test tests-ui/markierung.test.ts tests-ui/entziffern.test.ts"
+    "test:ui": "node --experimental-strip-types --test tests-ui/markierung.test.ts tests-ui/entziffern.test.ts tests-ui/markdown.test.ts"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",

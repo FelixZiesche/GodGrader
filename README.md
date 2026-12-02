@@ -147,7 +147,8 @@ Hier entscheiden Sie. Die Ansicht hat drei Spalten:
 - **links** das Seitenbild (Zoom mit Strg + Mausrad, Verschieben mit der Maus),
 - **Mitte** die Abschrift der gewählten Aufgabe (Fehler der KI können Sie direkt korrigieren) und daneben
   **BE im Text**: die Stellen, für die die KI Punkte gegeben hat, mit den BE direkt dahinter. Die BE können Sie dort
-  überschreiben. Beide lassen sich oben ein- und ausblenden,
+  überschreiben. Mit dem dritten Schalter **Erwartungshorizont** liegt die Lösung zur gewählten Aufgabe daneben.
+  Alle drei lassen sich oben ein- und ausblenden,
 - **rechts** die Bewertungselemente mit dem KI-Vorschlag, der Begründung und dem Beleg aus der Antwort.
 
 **Rot markiert** sind unsichere Stellen: Die KI war sich nicht sicher, die Handschrift war schwer lesbar oder die
