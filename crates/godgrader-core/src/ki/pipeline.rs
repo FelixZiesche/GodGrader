@@ -469,7 +469,11 @@ async fn bewerten(
         &ModellParameter::aus(slot, info),
         &ctx.provider,
     );
+    // Fehlen in einer Antwort einzelne Elemente, wird noch einmal gefragt.
+    // Danach gilt die vollständigste Antwort; fehlende Elemente bewertet
+    // die Lehrkraft selbst (statt die ganze Aufgabe zu verwerfen).
     let mut letzter = None;
+    let mut beste: Option<(schema::BewertungGelesen, String)> = None;
     for _ in 0..VERSUCHE {
         let a = ctx
             .aufrufen(kid, art, &aufgabe.nr, kind, &body, schaetzung)
@@ -477,33 +481,71 @@ async fn bewerten(
         match schema::json_aus_text(&a.inhalt)
             .and_then(|v| schema::bewertung_lesen(v, &anfrage.aufgabe, ctx.meta.halbe_be))
         {
-            Ok((b, korrekturen)) => {
-                ctx.projekt().bewertung_speichern(kid, &b, zweit)?;
-                let mut hinweis = b.hinweis_fuer_lehrkraft.clone();
-                if !korrekturen.is_empty() {
-                    if !hinweis.is_empty() {
-                        hinweis.push('\n');
-                    }
-                    hinweis.push_str(&format!(
-                        "Automatisch korrigiert: {}",
-                        korrekturen.join(" ")
-                    ));
+            Ok(g) => {
+                let besser = beste
+                    .as_ref()
+                    .is_none_or(|(b, _)| g.fehlend.len() < b.fehlend.len());
+                let vollstaendig = g.fehlend.is_empty();
+                if besser {
+                    beste = Some((g, a.modell.clone()));
                 }
-                ctx.schritt(
-                    kid,
-                    art,
-                    &aufgabe.nr,
-                    SchrittStatus::Fertig,
-                    Some(&a.modell),
-                    None,
-                    (!hinweis.is_empty()).then_some(hinweis.as_str()),
-                );
-                return Ok(());
+                if vollstaendig {
+                    break;
+                }
             }
             Err(e) => letzter = Some(e),
         }
     }
-    Err(Abbruch::Fehler(letzter.expect("mindestens ein Versuch")))
+    let Some((g, modell)) = beste else {
+        return Err(Abbruch::Fehler(letzter.expect("mindestens ein Versuch")));
+    };
+    let b = g.ergebnis;
+    ctx.projekt().bewertung_speichern(kid, &b, zweit)?;
+    let mut teile = Vec::new();
+    if !b.hinweis_fuer_lehrkraft.is_empty() {
+        teile.push(b.hinweis_fuer_lehrkraft.clone());
+    }
+    if !g.fehlend.is_empty() {
+        let namen: Vec<String> = g
+            .fehlend
+            .iter()
+            .map(|id| {
+                let titel = anfrage
+                    .aufgabe
+                    .elemente
+                    .iter()
+                    .find(|e| &e.id == id)
+                    .map(|e| e.titel.trim())
+                    .unwrap_or("");
+                if titel.is_empty() {
+                    id.clone()
+                } else {
+                    format!("„{titel}“")
+                }
+            })
+            .collect();
+        teile.push(format!(
+            "Kein KI-Vorschlag für {}. Bitte selbst bewerten.",
+            namen.join(", ")
+        ));
+    }
+    if !g.korrekturen.is_empty() {
+        teile.push(format!(
+            "Automatisch korrigiert: {}",
+            g.korrekturen.join(" ")
+        ));
+    }
+    let hinweis = teile.join("\n");
+    ctx.schritt(
+        kid,
+        art,
+        &aufgabe.nr,
+        SchrittStatus::Fertig,
+        Some(&modell),
+        None,
+        (!hinweis.is_empty()).then_some(hinweis.as_str()),
+    );
+    Ok(())
 }
 
 fn ist_fertig(ctx: &Ctx, kid: &str, art: SchrittArt, aufgabe: &str) -> bool {

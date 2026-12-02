@@ -218,14 +218,22 @@ impl BewertAnfrage {
             a.text.trim()
         );
         for e in &a.elemente {
+            // Text eingerückt und zeilengetreu: Tabellen im Erwartungshorizont
+            // bleiben lesbar (früher alles in eine Zeile gequetscht).
+            let text: Vec<&str> = e.text.trim().lines().collect();
             t.push_str(&format!(
-                "- element_id `{}`{} – {} (max. {} BE): {}\n",
+                "- element_id `{}`{} – {} (max. {} BE){}\n",
                 e.id,
                 if e.raster { " [Rasterkriterium]" } else { "" },
                 e.titel.trim(),
                 be_text(e.max_be),
-                e.text.trim().replace('\n', " ")
+                if text.is_empty() { "" } else { ":" }
             ));
+            for z in text {
+                if !z.trim().is_empty() {
+                    t.push_str(&format!("    {}\n", z.trim_end()));
+                }
+            }
         }
         if !a.loesung.trim().is_empty() {
             t.push_str(&format!(
