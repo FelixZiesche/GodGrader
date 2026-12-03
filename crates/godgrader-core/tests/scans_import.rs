@@ -70,6 +70,17 @@ fn stapel_import_mit_schwaerzung_und_teilen() {
     assert_eq!(ks[0].seiten.len(), 2);
     assert_eq!(ks[1].seiten[0].quelle_seite, 3);
 
+    // Namensfelder: Bereich gilt nur für Seite 1 → ein Ausschnitt, ungeschwärzt
+    let nf = p.namensfelder(&ks[0].id).unwrap();
+    assert_eq!(nf.len(), 1);
+    assert_eq!(nf[0].seite, 1);
+    let a = image::load_from_memory(&nf[0].jpeg).unwrap().to_luma8();
+    assert!(a.width() > 1500 && a.height() < a.width() / 3);
+    assert!(
+        a.pixels().any(|px| px.0[0] > 200),
+        "Ausschnitt nicht geschwärzt"
+    );
+
     // Seite 1 oben geschwärzt, Seite 2 nicht
     let s1 = image::open(p.seitenbild(&ks[0].seiten[0].id).unwrap())
         .unwrap()

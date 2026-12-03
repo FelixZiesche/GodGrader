@@ -10,7 +10,7 @@ use crate::ewh::{Erwartungshorizont, Stufe};
 use crate::paths::AppPaths;
 use crate::{Error, Result};
 
-const SCHEMA_VERSION: i32 = 6;
+const SCHEMA_VERSION: i32 = 7;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -57,6 +57,8 @@ fn now() -> String {
 pub struct Projekt {
     pub dir: PathBuf,
     conn: Connection,
+    /// Klausurlisten mit Klarnamen statt Bezeichnung (nur für Exporte).
+    pub(crate) klarnamen: std::cell::Cell<bool>,
 }
 
 fn valid_id(id: &str) -> Result<()> {
@@ -80,6 +82,7 @@ impl Projekt {
         let p = Projekt {
             dir: dir.to_path_buf(),
             conn,
+            klarnamen: std::cell::Cell::new(false),
         };
         p.migrate()?;
         Ok(p)
@@ -120,6 +123,11 @@ impl Projekt {
         if v < 6 {
             self.conn
                 .execute_batch(crate::pruefung::SCHEMA_V6)
+                .map_err(db)?;
+        }
+        if v < 7 {
+            self.conn
+                .execute_batch(crate::namen::SCHEMA_V7)
                 .map_err(db)?;
         }
         if v < SCHEMA_VERSION {
@@ -180,6 +188,11 @@ impl Projekt {
             std::fs::remove_dir_all(&dir)?;
         }
         Ok(())
+    }
+
+    /// Klausurlisten liefern ab jetzt Klarnamen (für Exporte).
+    pub fn mit_klarnamen(&self, an: bool) {
+        self.klarnamen.set(an);
     }
 
     pub(crate) fn conn(&self) -> &Connection {

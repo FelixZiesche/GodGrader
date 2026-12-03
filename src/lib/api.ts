@@ -4,6 +4,7 @@ import type {
   ProjektMeta, SlotCheck, SlotKind, Stufe, Warnung,
   ImportAuftrag, KlausurInfo, PdfInfo, Schwaerzung,
   ExportBericht, ExportOptionen, FeedbackEintrag, FeedbackErgebnis, StatistikAntwort,
+  NamenDaten, NamenErgebnis, NamenLauf, NamenOptionen, Schueler,
   Afb, Aufruf, Element, Notenvorschau, StrengeNeu, PromptArt, ProtokollEintrag, PruefDaten, PromptVorlage, Schaetzung, Uebersicht,
 } from './types'
 
@@ -63,6 +64,18 @@ export const api = {
   setPseudonyme: (projectId: string, liste: string[]) => invoke<void>('set_pseudonyme', { projectId, liste }),
   pseudonymeImportieren: (projectId: string, path: string) =>
     invoke<string[]>('pseudonyme_importieren', { projectId, path }),
+  namenDaten: (projectId: string) => invoke<NamenDaten>('namen_daten', { projectId }),
+  klassenlisteImportieren: (projectId: string, path: string) =>
+    invoke<Schueler[]>('klassenliste_importieren', { projectId, path }),
+  klassenlisteLeeren: (projectId: string) => invoke<void>('klassenliste_leeren', { projectId }),
+  namenOptionenSetzen: (projectId: string, optionen: NamenOptionen) =>
+    invoke<void>('namen_optionen_setzen', { projectId, optionen }),
+  namenZuordnen: (projectId: string, klausurId: string, schuelerId: string | null) =>
+    invoke<Record<string, NamenErgebnis>>('namen_zuordnen', { projectId, klausurId, schuelerId }),
+  namensfelderVorschau: (projectId: string, klausurId: string) =>
+    invoke<[number, string][]>('namensfelder_vorschau', { projectId, klausurId }),
+  namenErkennen: (projectId: string, klausurIds: string[]) =>
+    invoke<NamenLauf>('namen_erkennen', { projectId, klausurIds }),
   bezeichnungVorschlaege: (projectId: string, dateinamen: string[]) =>
     invoke<string[]>('bezeichnung_vorschlaege', { projectId, dateinamen }),
 
