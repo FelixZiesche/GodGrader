@@ -4,7 +4,7 @@ import type {
   ProjektMeta, SlotCheck, SlotKind, Stufe, Warnung,
   ImportAuftrag, KlausurInfo, PdfInfo, Schwaerzung,
   ExportBericht, ExportOptionen, FeedbackEintrag, FeedbackErgebnis, StatistikAntwort,
-  Aufruf, Element, Notenvorschau, PromptArt, ProtokollEintrag, PruefDaten, PromptVorlage, Schaetzung, Uebersicht,
+  Afb, Aufruf, Element, Notenvorschau, StrengeNeu, PromptArt, ProtokollEintrag, PruefDaten, PromptVorlage, Schaetzung, Uebersicht,
 } from './types'
 
 /** Fehler aus Rust kommen als deutscher Text. */
@@ -72,6 +72,7 @@ export const api = {
   korrekturbogenOeffnen: (projectId: string, klausurId: string) =>
     invoke<{ pfad: string; hinweis: string }>('korrekturbogen_oeffnen', { projectId, klausurId }),
   massstabNeuVorbereiten: (projectId: string) => invoke<string[]>('massstab_neu_vorbereiten', { projectId }),
+  strengeNeuVorbereiten: (projectId: string, afb: Afb) => invoke<StrengeNeu>('strenge_neu_vorbereiten', { projectId, afb }),
   pipelineStarten: (projectId: string, klausurIds: string[]) =>
     invoke<void>('pipeline_starten', { projectId, klausurIds }),
   pipelineAnhalten: (projectId: string) => invoke<void>('pipeline_anhalten', { projectId }),

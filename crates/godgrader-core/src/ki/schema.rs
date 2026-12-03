@@ -430,6 +430,7 @@ mod tests {
             text: String::new(),
             max_be: 4.0,
             loesung: String::new(),
+            afb: vec![],
             elemente: vec![
                 BewertElement {
                     id: "2-1".into(),
@@ -437,6 +438,7 @@ mod tests {
                     text: String::new(),
                     max_be: 2.0,
                     raster: false,
+                    afb: None,
                 },
                 BewertElement {
                     id: "2-2".into(),
@@ -444,6 +446,7 @@ mod tests {
                     text: String::new(),
                     max_be: 2.0,
                     raster: false,
+                    afb: None,
                 },
             ],
         }

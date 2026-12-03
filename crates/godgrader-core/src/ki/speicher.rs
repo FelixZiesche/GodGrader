@@ -627,6 +627,50 @@ impl Projekt {
         Ok((kandidaten, mit_massstab))
     }
 
+    /// Für „Neu bewerten“ nach geänderter Strenge: Paare (Klausur, Aufgabe)
+    /// aus `aufgaben` mit KI-Bewertung in nicht freigegebenen Klausuren, die
+    /// die Lehrkraft in dieser Aufgabe noch nicht angefasst hat, und die Zahl
+    /// der übersprungenen, schon angefassten Paare.
+    pub fn neu_bewerten_kandidaten(
+        &self,
+        aufgaben: &[String],
+    ) -> Result<(Vec<(String, String)>, usize)> {
+        let mut st = self
+            .conn()
+            .prepare(
+                "SELECT k.id, b.aufgabe,
+                        SUM(CASE WHEN b.final_be IS NOT NULL OR b.bestaetigt = 1 OR b.kommentar != '' THEN 1 ELSE 0 END)
+                 FROM klausuren k JOIN bewertungen b ON b.klausur_id = k.id
+                 WHERE k.status != 'freigegeben'
+                 GROUP BY k.id, b.aufgabe ORDER BY k.reihenfolge, k.erstellt",
+            )
+            .map_err(db)?;
+        let zeilen = st
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })
+            .map_err(db)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(db)?;
+        let mut aus = Vec::new();
+        let mut angefasst = 0;
+        for (k, a, n) in zeilen {
+            if !aufgaben.contains(&a) {
+                continue;
+            }
+            if n > 0 {
+                angefasst += 1;
+            } else {
+                aus.push((k, a));
+            }
+        }
+        Ok((aus, angefasst))
+    }
+
     pub fn aufruf_protokollieren(&self, a: &Aufruf) -> Result<()> {
         self.conn()
             .execute(

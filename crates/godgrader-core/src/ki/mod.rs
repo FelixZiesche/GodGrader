@@ -10,4 +10,5 @@ pub mod prompts;
 pub mod schaetzung;
 pub mod schema;
 pub mod speicher;
+pub mod strenge;
 pub mod uebersicht;

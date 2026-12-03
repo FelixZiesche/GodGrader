@@ -47,6 +47,8 @@ pub struct PipelineKonfig {
     pub unklar_schwelle: Option<usize>,
     /// Bewertungen der Lehrkraft aus anderen Klausuren als Maßstab mitgeben.
     pub massstab: bool,
+    /// Bewertungsstrenge der Lehrkraft je AFB.
+    pub strenge: super::strenge::Strenge,
 }
 
 /// Standard: ab 3 unklaren Stellen erst entziffern lassen.
@@ -577,6 +579,7 @@ async fn bewerten(
         halbe_be: ctx.meta.halbe_be,
         vorher,
         beispiele,
+        strenge: ctx.konfig.strenge,
     };
     let body = anfrage.body(
         &ctx.konfig.vorlagen.bewerten,

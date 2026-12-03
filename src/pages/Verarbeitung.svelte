@@ -1,4 +1,6 @@
 <script lang="ts">
+  import StrengeRegler from '../components/StrengeRegler.svelte'
+  import type { Afb } from '../lib/types'
   import { onDestroy, onMount } from 'svelte'
   import { listen } from '@tauri-apps/api/event'
   import { api, fehlertext } from '../lib/api'
@@ -181,6 +183,26 @@
     }
   }
 
+  /** Nach geänderter Strenge: unbearbeitete Aufgaben dieses AFB neu bewerten. */
+  async function strengeNeu(afb: Afb) {
+    if (!projekt || !ue) return
+    fehler = meldung = null
+    try {
+      const r = await api.strengeNeuVorbereiten(projekt.id, afb)
+      await lade()
+      if (!ue) return
+      for (const k of ue.klausuren) auswahl[k.id] = r.klausur_ids.includes(k.id)
+      await vorbereiten()
+      const auf = r.aufgaben.length === 1 ? `Aufgabe ${r.aufgaben[0]}` : `Aufgaben ${r.aufgaben.join(', ')}`
+      meldung = `AFB ${afb} (${auf}) wird in ${r.klausur_ids.length === 1 ? '1 Klausur' : `${r.klausur_ids.length} Klausuren`} neu bewertet.`
+        + (r.uebersprungen === 1 ? ' 1 Aufgabe haben Sie schon bearbeitet, sie bleibt unverändert.'
+          : r.uebersprungen > 1 ? ` ${r.uebersprungen} Aufgaben haben Sie schon bearbeitet, sie bleiben unverändert.` : '')
+        + ' Den neuen Notenschnitt sehen Sie danach in der Prüfansicht.'
+    } catch (e) {
+      fehler = fehlertext(e)
+    }
+  }
+
   async function starten() {
     if (!projekt) return
     startOffen = false
@@ -299,6 +321,12 @@
       {/if}
     </div>
 
+    <details class="karte strenge-karte">
+      <summary><strong>Bewertungsstrenge je Anforderungsbereich</strong></summary>
+      <p class="hinweis">Regler verstellen und dann „Neu bewerten“ klicken. Die KI vergibt die BE neu. Aufgaben, die Sie schon bearbeitet haben, und freigegebene Klausuren bleiben unverändert.</p>
+      <StrengeRegler neuBewerten={strengeNeu} gesperrt={ue.laeuft || schaetzt} />
+    </details>
+
     <table class="tabelle">
       <thead>
         <tr>
@@ -400,6 +428,9 @@
 </Dialog>
 
 <style>
+  .strenge-karte { margin-bottom: 12px; }
+  .strenge-karte summary { cursor: pointer; }
+  .strenge-karte p { margin: 8px 0 10px; }
   .meldung { margin-bottom: 12px; }
   .kopfzeile { display: grid; grid-template-columns: minmax(260px, 360px) 1fr; gap: 12px; margin-bottom: 14px; }
   .kosten { display: flex; flex-direction: column; gap: 6px; }
