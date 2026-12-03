@@ -145,7 +145,8 @@ nicht angefasst haben.
 
 Hier entscheiden Sie. Die Ansicht hat drei Spalten:
 
-- **links** das Seitenbild (Zoom mit Strg + Mausrad, Verschieben mit der Maus),
+- **links** das Seitenbild (Zoom mit Strg + Mausrad, Verschieben mit der Maus). Mit dem Schalter **Scan** blenden Sie
+  es aus, wenn Sie mehr Platz für Abschrift und Bewertung brauchen,
 - **Mitte** die Abschrift der gewählten Aufgabe (Fehler der KI können Sie direkt korrigieren) und daneben
   **BE im Text**: die Stellen, für die die KI Punkte gegeben hat, mit den BE direkt dahinter. Die BE können Sie dort
   überschreiben. Mit dem dritten Schalter **Erwartungshorizont** liegt die Lösung zur gewählten Aufgabe daneben.
@@ -180,6 +181,10 @@ Weitere Hilfen in der Prüfansicht:
 - **Korrigieren: nur Aufgabe …** zeigt nur eine Aufgabe. Nach dem letzten Bestätigen geht es automatisch zum nächsten
   Schüler, immer bei derselben Aufgabe.
 - **halbe BE** schaltet halbe Punkte für das Projekt ein oder aus.
+- **Notenschnitt** (oben neben der Klausurauswahl) zeigt schon vor dem Korrigieren, wie die Klausur ungefähr ausfällt:
+  den vorläufigen Schnitt in NP bzw. als Note, die Notenverteilung, den Anteil unter 5 NP (bzw. Noten 5 und 6) und die
+  Lösungsquote je Aufgabe. Grundlage sind die KI-Vorschläge und, wo Sie schon etwas geändert haben, Ihre BE. Der Wert
+  wird nach jeder Änderung neu berechnet. Klausuren ohne vollständige Bewertung zählen noch nicht mit.
 - **Korrekturbogen öffnen** (nach dem Freigeben) öffnet den Korrekturbogen dieser einen Klausur in Word, zum Drucken
   oder Speichern. Fehlt noch die Rückmeldung, schreibt die KI sie vorher.
 - **Folgefehler:** Rechnet ein Schüler mit einem eigenen falschen Zwischenergebnis richtig weiter, zieht die KI den

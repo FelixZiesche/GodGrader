@@ -31,6 +31,16 @@ pub fn pruefdaten(
     p.pruefdaten(&klausur_id, &ewh)
 }
 
+/// Vorläufiger Notenschnitt über alle Klausuren (KI-Vorschläge, sonst BE der Lehrkraft).
+#[tauri::command]
+pub fn notenvorschau(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<godgrader_core::export::statistik::Notenvorschau> {
+    let (p, ewh) = mit_ewh(&state, &project_id)?;
+    godgrader_core::export::statistik::vorschau(&p, &ewh)
+}
+
 #[tauri::command]
 pub fn be_setzen(
     state: State<'_, AppState>,
