@@ -152,6 +152,7 @@ struct Ctx {
     meta: ProjektMeta,
     provider: Value,
     sem: Semaphore,
+    bild_sem: Semaphore,
     st: Steuerung,
     beob: Arc<dyn Beobachter>,
     reserviert: Mutex<f64>,
@@ -240,8 +241,47 @@ impl Ctx {
         *r = (*r - schaetzung).max(0.0);
     }
 
-    /// Ein Modellaufruf mit Parallelitätsgrenze, Budget, Abbruch und Kostenprotokoll.
+    /// Ein Modellaufruf mit Parallelitätsgrenze, Budget, Abbruch und
+    /// Kostenprotokoll. Ist die Antwort abgeschnitten („max. Tokens“), wird
+    /// sie mit doppelt so vielen Tokens wiederholt, bis zur Grenze des Modells.
+    #[allow(clippy::too_many_arguments)]
     async fn aufrufen(
+        &self,
+        kid: &str,
+        art: SchrittArt,
+        aufgabe: &str,
+        kind: SlotKind,
+        body: &Value,
+        schaetzung: f64,
+    ) -> std::result::Result<Antwort, Abbruch> {
+        let mut erhoeht: Option<Value> = None;
+        loop {
+            let b = erhoeht.as_ref().unwrap_or(body);
+            match self
+                .aufrufen_einmal(kid, art, aufgabe, kind, b, schaetzung)
+                .await
+            {
+                Err(Abbruch::Fehler(Error::Abgeschnitten(k))) => {
+                    match aufruf::mehr_tokens(b, self.konfig.info(kind)) {
+                        Some(neu) => {
+                            tracing::info!(
+                                "Antwort abgeschnitten, neuer Versuch mit {} max. Tokens",
+                                neu["max_tokens"]
+                            );
+                            erhoeht = Some(neu);
+                        }
+                        None if erhoeht.is_some() => {
+                            return Err(Abbruch::Fehler(aufruf::noch_abgeschnitten(b)))
+                        }
+                        None => return Err(Abbruch::Fehler(Error::Abgeschnitten(k))),
+                    }
+                }
+                r => return r,
+            }
+        }
+    }
+
+    async fn aufrufen_einmal(
         &self,
         kid: &str,
         art: SchrittArt,
@@ -359,16 +399,45 @@ fn seitenbilder(p: &Projekt, kid: &str) -> Result<Vec<Seitenbild>> {
         .collect()
 }
 
-/// Bis zu zwei Versuche, falls die Antwort nicht dem Schema entspricht.
-const VERSUCHE: usize = 2;
-
-async fn abschreiben(ctx: &Ctx, kid: &str) -> std::result::Result<(), Abbruch> {
+/// Seitenbilder einer Klausur lesen und für den Versand verkleinern, damit
+/// die Anfrage unter der Größengrenze von OpenRouter bleibt. Höchstens
+/// [`BILD_PARALLEL`] Klausuren gleichzeitig, damit der Speicher nicht volläuft.
+async fn versandbilder(ctx: &Ctx, kid: &str) -> std::result::Result<Vec<Seitenbild>, Abbruch> {
+    let _permit = tokio::select! {
+        p = ctx.bild_sem.acquire() => p.map_err(|_| Abbruch::Gestoppt)?,
+        _ = ctx.st.anhalten.cancelled() => return Err(Abbruch::Gestoppt),
+    };
+    if ctx.st.angehalten() {
+        return Err(Abbruch::Gestoppt);
+    }
     let bilder = seitenbilder(&ctx.projekt(), kid)?;
     if bilder.is_empty() {
         return Err(Abbruch::Fehler(Error::Ungueltig(
             "Keine Seitenbilder vorhanden.".into(),
         )));
     }
+    let (namen, jpegs): (Vec<_>, Vec<_>) =
+        bilder.into_iter().map(|b| (b.bezeichnung, b.jpeg)).unzip();
+    let arbeit = tokio::task::spawn_blocking(move || crate::scans::fuer_versand(jpegs));
+    let jpegs = tokio::select! {
+        r = arbeit => r.map_err(|e| Error::Ungueltig(format!("Seitenbilder verkleinern: {e}")))??,
+        _ = ctx.st.anhalten.cancelled() => return Err(Abbruch::Gestoppt),
+    };
+    Ok(namen
+        .into_iter()
+        .zip(jpegs)
+        .map(|(bezeichnung, jpeg)| Seitenbild { bezeichnung, jpeg })
+        .collect())
+}
+
+/// Wie viele Klausuren gleichzeitig ihre Seitenbilder verkleinern.
+const BILD_PARALLEL: usize = 2;
+
+/// Bis zu zwei Versuche, falls die Antwort nicht dem Schema entspricht.
+const VERSUCHE: usize = 2;
+
+async fn abschreiben(ctx: &Ctx, kid: &str) -> std::result::Result<(), Abbruch> {
+    let bilder = versandbilder(ctx, kid).await?;
     let n = bilder.len();
     let anfrage = AbschreibAnfrage::neu(&ctx.ewh, bilder);
     let slot = &ctx.konfig.slots.abschreiben;
@@ -697,6 +766,7 @@ pub async fn ausfuehren(
         p: Mutex::new(projekt),
         provider: provider_prefs(konfig.zdr_only),
         sem: Semaphore::new(konfig.parallel.clamp(1, 16)),
+        bild_sem: Semaphore::new(BILD_PARALLEL),
         client,
         konfig,
         ewh,

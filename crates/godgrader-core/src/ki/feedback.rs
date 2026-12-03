@@ -250,8 +250,34 @@ pub async fn erzeugen(
                     return;
                 }
             }
-            let t0 = Instant::now();
-            let res = aufruf::senden(&client, &b, info.as_ref()).await;
+            let mut b = b;
+            let mut t0 = Instant::now();
+            let mut erhoeht = false;
+            let res = loop {
+                let r = aufruf::senden(&client, &b, info.as_ref()).await;
+                // Abgeschnitten: mit doppelt so vielen Tokens wiederholen
+                if let Err(Error::Abgeschnitten(c)) = &r {
+                    match aufruf::mehr_tokens(&b, info.as_ref()) {
+                        Some(neu) => {
+                            let _ = p.lock().expect("Sperre").aufruf_protokollieren(&Aufruf {
+                                klausur_id: Some(kid.clone()),
+                                art: "feedback".into(),
+                                modell: modell.clone(),
+                                dauer_ms: t0.elapsed().as_millis() as u64,
+                                kosten: *c,
+                                ..Default::default()
+                            });
+                            b = neu;
+                            t0 = Instant::now();
+                            erhoeht = true;
+                            continue;
+                        }
+                        None if erhoeht => break Err(aufruf::noch_abgeschnitten(&b)),
+                        None => {}
+                    }
+                }
+                break r;
+            };
             let pr = p.lock().expect("Sperre");
             let mut a = Aufruf {
                 klausur_id: Some(kid.clone()),
