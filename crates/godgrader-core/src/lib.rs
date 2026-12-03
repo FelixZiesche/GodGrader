@@ -9,6 +9,7 @@ pub mod ewh;
 pub mod export;
 pub mod ki;
 pub mod models;
+pub mod namen;
 pub mod openrouter;
 pub mod paths;
 pub mod pdfium;

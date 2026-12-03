@@ -7,7 +7,7 @@
   import { store } from '../lib/store.svelte'
   import Dialog from '../components/Dialog.svelte'
   import Schwaerzen from '../components/Schwaerzen.svelte'
-  import type { Fortschritt, ImportAuftrag, KlausurInfo, Schwaerzung } from '../lib/types'
+  import type { Fortschritt, ImportAuftrag, KlausurInfo, NamenErgebnis, NamenOptionen, Schueler, Schwaerzung } from '../lib/types'
 
   type Datei = { pfad: string; name: string; seiten: number; bezeichnung: string }
   type Stapel = { pfad: string; name: string; seiten: number }
@@ -45,6 +45,15 @@
   let loeschen = $state<KlausurInfo | null>(null)
   let loeschenOffen = $state(false)
 
+  // Klassenliste und Namenserkennung
+  let klasse = $state<Schueler[]>([])
+  let namenOpt = $state<NamenOptionen>({ ki_lesen: true })
+  let ergebnisse = $state<Record<string, NamenErgebnis>>({})
+  let erkennt = $state(false)
+  let namenFortschritt = $state<Fortschritt | null>(null)
+  let vorschau = $state<Record<string, [number, string][]>>({})
+  let vorschauOffen = $state<Record<string, boolean>>({})
+
   const unlisten: (() => void)[] = []
 
   // ---------- Laden ----------
@@ -52,10 +61,13 @@
   async function lade() {
     if (!projekt) return
     const pid = projekt.id
-    const [ks, ps, sw] = await Promise.all([api.klausuren(pid), api.getPseudonyme(pid), api.getSchwaerzung(pid)])
+    const [ks, ps, sw, nd] = await Promise.all([api.klausuren(pid), api.getPseudonyme(pid), api.getSchwaerzung(pid), api.namenDaten(pid)])
     klausuren = ks
     pseudonyme = ps
     schwaerzung = sw
+    klasse = nd.klassenliste
+    namenOpt = nd.optionen
+    ergebnisse = nd.ergebnisse
     schwaerzungGeaendert = false
     void ladeMiniaturen()
     await ladeBeispiel()
@@ -95,6 +107,7 @@
     }
     try {
       unlisten.push(await listen<Fortschritt>('scan-fortschritt', (ev) => (fortschritt = ev.payload)))
+      unlisten.push(await listen<Fortschritt>('namen-fortschritt', (ev) => (namenFortschritt = ev.payload)))
       unlisten.push(
         await getCurrentWebview().onDragDropEvent((ev) => {
           const t = ev.payload.type
@@ -146,6 +159,109 @@
 
   const vergeben = $derived(new Set(klausuren.map((k) => k.bezeichnung.trim().toLowerCase())))
   const frei = $derived(pseudonyme.filter((p) => !vergeben.has(p.trim().toLowerCase())))
+
+  // ---------- Klassenliste und Namenserkennung ----------
+
+  async function klasseWaehlen() {
+    const p = await open({ multiple: false, filters: [{ name: 'Klassenliste', extensions: ['csv', 'xlsx', 'xls', 'ods', 'txt'] }] })
+    if (typeof p !== 'string' || !projekt) return
+    fehler = null
+    try {
+      klasse = await api.klassenlisteImportieren(projekt.id, p)
+      await namenNeuLaden()
+      meldung = `Klassenliste mit ${klasse.length} Schülern übernommen. Jeder hat ein Pseudonym bekommen.`
+    } catch (e) {
+      fehler = fehlertext(e)
+    }
+  }
+
+  async function klasseLeeren() {
+    if (!projekt) return
+    await api.klassenlisteLeeren(projekt.id)
+    klasse = []
+    ergebnisse = {}
+  }
+
+  async function namenOptGeaendert() {
+    if (!projekt) return
+    try {
+      await api.namenOptionenSetzen(projekt.id, $state.snapshot(namenOpt))
+    } catch (e) {
+      fehler = fehlertext(e)
+    }
+  }
+
+  async function namenNeuLaden() {
+    if (!projekt) return
+    const pid = projekt.id
+    const [ks, nd] = await Promise.all([api.klausuren(pid), api.namenDaten(pid)])
+    klausuren = ks
+    ergebnisse = nd.ergebnisse
+  }
+
+  const istZugeordnet = (k: KlausurInfo) => {
+    const s = ergebnisse[k.id]?.status
+    return s === 'sicher' || s === 'manuell'
+  }
+  const ohneNamen = $derived(klausuren.filter((k) => !istZugeordnet(k)))
+  const zuPruefen = $derived(klausuren.filter((k) => ['unsicher', 'konflikt'].includes(ergebnisse[k.id]?.status ?? '')))
+
+  async function namenErkennen(ids: string[]) {
+    if (!projekt || !ids.length || !klasse.length) return
+    erkennt = true
+    fehler = null
+    namenFortschritt = { fertig: 0, gesamt: ids.length, text: 'Starte …' }
+    try {
+      const r = await api.namenErkennen(projekt.id, ids)
+      await namenNeuLaden()
+      const teile = [`Namen: ${r.sicher} sicher zugeordnet`]
+      if (r.offen) teile.push(`${r.offen} bitte kurz prüfen`)
+      meldung = `${teile.join(', ')}. Kosten ${r.kosten.toLocaleString('de-DE', { style: 'currency', currency: 'USD', maximumFractionDigits: 3 })}.`
+      if (r.fehler.length) fehler = r.fehler.join(' · ')
+    } catch (e) {
+      fehler = fehlertext(e)
+    } finally {
+      erkennt = false
+      namenFortschritt = null
+    }
+  }
+
+  async function zuordnen(k: KlausurInfo, schuelerId: string) {
+    if (!projekt) return
+    try {
+      ergebnisse = await api.namenZuordnen(projekt.id, k.id, schuelerId || null)
+      klausuren = await api.klausuren(projekt.id)
+    } catch (e) {
+      fehler = fehlertext(e)
+    }
+  }
+
+  async function vorschauUmschalten(k: KlausurInfo) {
+    if (!projekt) return
+    vorschauOffen[k.id] = !vorschauOffen[k.id]
+    if (vorschauOffen[k.id] && !vorschau[k.id]) {
+      try {
+        vorschau[k.id] = await api.namensfelderVorschau(projekt.id, k.id)
+      } catch (e) {
+        fehler = fehlertext(e)
+      }
+    }
+  }
+
+  const klasseSortiert = $derived([...klasse].sort((a, b) => `${a.nachname} ${a.vorname}`.localeCompare(`${b.nachname} ${b.vorname}`, 'de')))
+  const schuelerName = (id: string | null | undefined) => {
+    const s = klasse.find((x) => x.id === id)
+    return s ? `${s.vorname} ${s.nachname}` : ''
+  }
+  const vergebeneSchueler = $derived(new Set(Object.values(ergebnisse).filter((e) => e.status === 'sicher' || e.status === 'manuell').map((e) => e.schueler_id)))
+
+  const NAMEN_STATUS: Record<string, string> = {
+    sicher: 'Name erkannt',
+    manuell: 'von Hand zugeordnet',
+    unsicher: 'bitte prüfen',
+    konflikt: 'doppelt zugeordnet',
+    unbekannt: 'kein Name erkannt',
+  }
 
   // ---------- Schwärzen ----------
 
@@ -306,8 +422,13 @@
     fortschritt = { fertig: 0, gesamt: 1, text: 'Starte …' }
     try {
       const n = auftraege.length
-      klausuren = await api.scansImportieren(projekt.id, $state.snapshot(auftraege) as ImportAuftrag[], teilen)
+      const neu = await api.scansImportieren(projekt.id, $state.snapshot(auftraege) as ImportAuftrag[], teilen)
+      klausuren = await api.klausuren(projekt.id)
       meldung = n === 1 ? '1 Klausur importiert.' : `${n} Klausuren importiert.`
+      if (klasse.length && namenOpt.ki_lesen) {
+        fortschritt = null
+        void namenErkennen(neu.map((k) => k.id))
+      }
       dateien = []
       stapel = null
       stapelBilder = []
@@ -383,6 +504,62 @@
       </div>
     {:else}
       <p class="hinweis">Ohne Liste geben Sie jeder Klausur einfach eine eigene Bezeichnung. Bezeichnungen werden nie an die KI geschickt.</p>
+    {/if}
+  </section>
+
+  <!-- 1b. Klassenliste und Namenserkennung -->
+  <section class="karte">
+    <div class="kopf">
+      <h2>Namen automatisch erkennen <span class="optional">optional</span></h2>
+      <div class="zeile">
+        {#if klasse.length}<button class="leise" onclick={klasseLeeren}>Klassenliste entfernen</button>{/if}
+        <button onclick={klasseWaehlen}>{klasse.length ? 'Andere Klassenliste' : 'Klassenliste importieren'}</button>
+      </div>
+    </div>
+    {#if klasse.length}
+      <p class="hinweis">
+        {klasse.length} Schüler. Jeder hat ein Pseudonym. GodGrader liest die Namensfelder aller Seiten (auch Kürzel wie „MB“),
+        ordnet sie hier auf dem Rechner der Klassenliste zu und setzt das Pseudonym als Bezeichnung. Beim Export werden die Klarnamen wieder eingesetzt.
+      </p>
+      <details>
+        <summary class="hinweis">Klassenliste und Pseudonyme anzeigen</summary>
+        <table class="tabelle klein">
+          <thead><tr><th>Name</th><th>Pseudonym</th></tr></thead>
+          <tbody>
+            {#each klasseSortiert as sch (sch.id)}
+              <tr class:vergeben={vergebeneSchueler.has(sch.id)}><td>{sch.nachname}, {sch.vorname}</td><td>{sch.pseudonym}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      </details>
+      <label class="zeile check">
+        <input type="checkbox" bind:checked={namenOpt.ki_lesen} onchange={namenOptGeaendert} />
+        Namensfelder vom Lesemodell entziffern lassen (nur die Ausschnitte, ohne Klassenliste und ohne Klausurinhalt)
+      </label>
+      {#if !namenOpt.ki_lesen}
+        <p class="hinweis">Ausgeschaltet: Ordnen Sie die Klausuren unten per Auswahl zu. Die Namensfelder können Sie dort ansehen.</p>
+      {:else if !schwaerzung.length}
+        <p class="hinweis rot">Noch kein Namensfeld markiert. Dann wird der obere Seitenrand gelesen, aber nicht geschwärzt. Besser: unten bei „Schwärzen“ ein Rechteck über das Namensfeld ziehen.</p>
+      {/if}
+      {#if klausuren.length && namenOpt.ki_lesen}
+        <div class="zeile">
+          <button class="primaer" onclick={() => namenErkennen(ohneNamen.map((k) => k.id))} disabled={erkennt || arbeitet || !ohneNamen.length}>
+            {ohneNamen.length ? `Namen erkennen (${ohneNamen.length} ${ohneNamen.length === 1 ? 'Klausur' : 'Klausuren'})` : 'Alle Klausuren zugeordnet'}
+          </button>
+          {#if zuPruefen.length}<span class="hinweis rot">{zuPruefen.length} bitte unten prüfen</span>{/if}
+        </div>
+      {/if}
+      {#if namenFortschritt}
+        <div class="fortschritt" role="status">
+          <div class="balken"><div style="width: {namenFortschritt.gesamt ? Math.round((namenFortschritt.fertig / namenFortschritt.gesamt) * 100) : 0}%"></div></div>
+          <span class="hinweis">{namenFortschritt.text}</span>
+        </div>
+      {/if}
+    {:else}
+      <p class="hinweis">
+        Importieren Sie die Klassenliste (Excel oder CSV mit „Vorname“ und „Nachname“ oder einer Spalte „Name“).
+        Dann erkennt GodGrader die Namen auf den Klausuren selbst, vergibt Pseudonyme und exportiert am Ende mit Klarnamen.
+      </p>
     {/if}
   </section>
 
@@ -524,6 +701,39 @@
             {/if}
             <div class="infos">
               <input value={k.bezeichnung} list="pseudonymliste" onchange={(e) => umbenennen(k, e.currentTarget.value)} aria-label="Bezeichnung" />
+              {#if klasse.length}
+                {@const e = ergebnisse[k.id]}
+                <div class="namenzeile">
+                  <select value={e && (e.status === 'sicher' || e.status === 'manuell' || e.status === 'unsicher' || e.status === 'konflikt') ? (e.schueler_id ?? '') : ''} onchange={(ev) => zuordnen(k, ev.currentTarget.value)} aria-label="Schüler zu {k.bezeichnung}">
+                    <option value="">– Schüler wählen –</option>
+                    {#each klasseSortiert as sch (sch.id)}
+                      <option value={sch.id}>{sch.nachname}, {sch.vorname}{vergebeneSchueler.has(sch.id) && e?.schueler_id !== sch.id ? ' (vergeben)' : ''}</option>
+                    {/each}
+                  </select>
+                  {#if e}
+                    <span class="status" class:ok={e.status === 'sicher' || e.status === 'manuell'} class:rot={e.status === 'unsicher' || e.status === 'konflikt'}>{NAMEN_STATUS[e.status]}</span>
+                  {/if}
+                </div>
+                {#if e?.status === 'unsicher' && e.kandidaten.length > 1}
+                  <span class="hinweis">In Frage: {e.kandidaten.slice(0, 3).map((c) => schuelerName(c.schueler_id)).join(', ')}</span>
+                {/if}
+                {#each e?.seiten.filter((t) => t.abweichend) ?? [] as t (t.seite)}
+                  <span class="hinweis rot">Seite {t.seite}: anderer Name („{t.text}“). Seite falsch einsortiert?</span>
+                {/each}
+                <button class="leise" onclick={() => vorschauUmschalten(k)}>{vorschauOffen[k.id] ? 'Namensfelder ausblenden' : 'Namensfelder ansehen'}</button>
+                {#if vorschauOffen[k.id]}
+                  <div class="namensfelder">
+                    {#each vorschau[k.id] ?? [] as [seite, bild], i (i)}
+                      <figure>
+                        <img src={bild} alt="Namensfeld Seite {seite}" />
+                        <figcaption>S. {seite}{#if e?.seiten.find((t) => t.seite === seite)?.text} · gelesen: „{e?.seiten.find((t) => t.seite === seite)?.text}“{/if}</figcaption>
+                      </figure>
+                    {:else}
+                      <span class="hinweis">Lädt …</span>
+                    {/each}
+                  </div>
+                {/if}
+              {/if}
               <span class="hinweis">{k.seiten.length} Seitenbilder · {STATUS[k.status]}</span>
               <span class="hinweis datei" title={k.quelle}>{k.quelle}</span>
               <button class="leise" onclick={() => { loeschen = k; loeschenOffen = true }}>löschen</button>
@@ -593,4 +803,17 @@
   .infos { display: flex; flex-direction: column; gap: 3px; min-width: 0; align-items: flex-start; }
   .infos input { width: 100%; }
   .rot { color: var(--akzent); }
+  details { margin: 4px 0 8px; }
+  details summary { cursor: pointer; }
+  .tabelle.klein { font-size: 12px; max-width: 480px; margin-top: 6px; }
+  .tabelle.klein tr.vergeben td { color: var(--grau-4); }
+  .namenzeile { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; width: 100%; }
+  .namenzeile select { max-width: 100%; flex: 1; min-width: 0; }
+  .status { font-size: 11px; border: 1px solid var(--grau-3); border-radius: 10px; padding: 0 6px; white-space: nowrap; }
+  .status.ok { background: var(--grau-2); }
+  .status.rot { border-color: var(--akzent); }
+  .namensfelder { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+  .namensfelder figure { margin: 0; }
+  .namensfelder img { max-width: 100%; border: 1px solid var(--grau-3); display: block; }
+  .namensfelder figcaption { font-size: 11px; color: var(--grau-4); }
 </style>

@@ -32,7 +32,7 @@
     const w = Math.abs(neu.x1 - neu.x0), h = Math.abs(neu.y1 - neu.y0)
     neu = null
     if (w < 0.01 || h < 0.005) return
-    bereiche.push({ bereich: { x, y, w, h }, seiten: { art: 'seiten', liste: [1] } })
+    bereiche.push({ bereich: { x, y, w, h }, seiten: { art: 'alle' } })
     geaendert()
   }
 
@@ -73,7 +73,7 @@
     {/if}
   </div>
   <div class="liste">
-    <p class="hinweis">Rechtecke mit der Maus aufziehen, z. B. über die Namenszeile. Seiten: „alle“ oder Nummern innerhalb jeder Klausur, z. B. „1“ oder „1, 3“.</p>
+    <p class="hinweis">Rechtecke mit der Maus aufziehen, z. B. über die Namenszeile. Seiten: „alle“ (Standard, weil viele den Namen auf jede Seite schreiben) oder Nummern innerhalb jeder Klausur, z. B. „1“ oder „1, 3“. Diese Bereiche sind zugleich die Namensfelder für die Namenserkennung.</p>
     {#each bereiche as s, i (i)}
       <div class="zeile eintrag">
         <strong>{i + 1}</strong>

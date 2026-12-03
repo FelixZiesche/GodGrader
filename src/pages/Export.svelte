@@ -21,15 +21,19 @@
 
   const merkKey = $derived(`godgrader.exportordner.${projekt?.id ?? ''}`)
   let ordner = $state('')
-  let optionen = $state<ExportOptionen>({ notenliste: true, korrekturboegen: true, sammeldatei: true, feedback: false, statistik: true })
+  let optionen = $state<ExportOptionen>({ notenliste: true, korrekturboegen: true, sammeldatei: true, feedback: false, statistik: true, klarnamen: true })
   let exportiert = $state(false)
   let bericht = $state<ExportBericht | null>(null)
+  /** Klausuren, die einem Schüler aus der Klassenliste zugeordnet sind. */
+  let zugeordnet = $state(0)
 
   async function lade() {
     if (!projekt) return
     try {
       liste = await api.feedbackListe(projekt.id)
       for (const e of liste) texte[e.klausur_id] = e.feedback?.text ?? ''
+      const n = await api.namenDaten(projekt.id)
+      zugeordnet = Object.values(n.ergebnisse).filter((e) => e.status === 'sicher' || e.status === 'manuell').length
     } catch (e) {
       fehler = fehlertext(e)
     }
@@ -103,7 +107,7 @@
     }
   }
 
-  const irgendwas = $derived(Object.values(optionen).some(Boolean))
+  const irgendwas = $derived(optionen.notenliste || optionen.korrekturboegen || optionen.sammeldatei || optionen.feedback || optionen.statistik)
 
   async function exportieren() {
     if (!projekt || !ordner) return
@@ -155,6 +159,10 @@
       <label><input type="checkbox" bind:checked={optionen.feedback} /> Rückmeldung je Klausur (Word)</label>
       <label><input type="checkbox" bind:checked={optionen.statistik} /> Statistik (Word)</label>
     </div>
+    {#if zugeordnet}
+      <label class="klarnamen"><input type="checkbox" bind:checked={optionen.klarnamen} /> Klarnamen statt Pseudonymen einsetzen ({zugeordnet} {zugeordnet === 1 ? 'Klausur' : 'Klausuren'} mit erkanntem Namen)</label>
+      <p class="hinweis">Die Zuordnung Pseudonym und Klarname liegt nur auf diesem Rechner.</p>
+    {/if}
     {#if optionen.feedback && ohneFeedback.length}
       <p class="hinweis">Ohne Rückmeldung und daher ohne Feedback-Datei: {ohneFeedback.map((e) => e.bezeichnung).join(', ')}. Erzeugen geht weiter unten.</p>
     {/if}
@@ -254,6 +262,7 @@
   .fb { display: flex; flex-direction: column; gap: 6px; }
   .fb textarea { width: 100%; font-family: inherit; resize: vertical; line-height: 1.45; }
   button.klein { padding: 3px 9px; font-size: 13px; }
+  .klarnamen { display: block; margin: 4px 0 2px; font-weight: 600; }
   .optionen { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
   .ordner { margin: 10px 0; }
   .ordner input { flex: 1; min-width: 240px; }

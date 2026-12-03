@@ -114,15 +114,20 @@ Ein Projekt ist eine Klausur für eine Lerngruppe, zum Beispiel „11.1 Soziale 
 1. **Pseudonymliste (optional):** Wenn Sie mit Pseudonymen arbeiten, laden Sie eine Liste (CSV oder Excel) oder tippen
    Sie die Namen ein. Sie können jede Klausur aber auch frei benennen, zum Beispiel „Klausur 1“.
    Die Bezeichnung wird **nie** an die KI geschickt.
-2. **Schwärzen:** Ziehen Sie auf der Beispielseite ein Rechteck über die Namenszeile. Dieser Bereich wird auf allen
-   Seiten überdeckt.
-3. **Klausuren importieren:**
+2. **Namen automatisch erkennen (optional):** Importieren Sie die Klassenliste (Excel oder CSV mit „Vorname“ und
+   „Nachname“). Jeder Schüler bekommt ein Pseudonym. Nach dem Import liest GodGrader die Namensfelder aller Seiten
+   (auch Kürzel wie „MB“), ordnet sie auf Ihrem Rechner der Klassenliste zu und setzt das Pseudonym als Bezeichnung.
+   An die KI gehen dabei nur die ausgeschnittenen Namensfelder, ohne Klassenliste und ohne Klausurinhalt. Unsichere
+   Fälle wählen Sie per Auswahlliste aus. Beim Export stehen die Klarnamen wieder drin.
+3. **Schwärzen:** Ziehen Sie auf der Beispielseite ein Rechteck über die Namenszeile. Dieser Bereich wird auf allen
+   Seiten überdeckt und ist zugleich das Namensfeld für die Namenserkennung.
+4. **Klausuren importieren:**
    - *Ein PDF pro Schüler:* Ziehen Sie die PDFs in das Fenster oder wählen Sie sie aus.
    - *Stapel-PDF:* Ein PDF mit allen Klausuren. Sie sehen alle Seiten klein und klicken zwischen zwei Seiten, um dort
      eine neue Klausur beginnen zu lassen.
    - Bei sehr dicht beschriebenen Seiten kann jede Seite in eine obere und untere Hälfte geteilt werden. Die KI liest
      dann genauer, es kostet aber etwas mehr.
-4. Vergeben Sie für jede Klausur eine Bezeichnung und klicken Sie auf **Klausuren importieren**.
+5. Vergeben Sie für jede Klausur eine Bezeichnung und klicken Sie auf **Klausuren importieren**.
 
 ### Schritt 4: KI-Vorkorrektur (Seite „Verarbeitung“)
 
@@ -229,7 +234,9 @@ Exportiert werden nur freigegebene Klausuren. Fehlen welche, nennt GodGrader sie
   - Zum Abschreiben gehen nur die Seitenbilder (auf Wunsch mit geschwärzter Namenszeile) und die Aufgabennummern,
     **kein** Erwartungshorizont.
   - Zum Bewerten gehen nur Text (Abschrift und Erwartungshorizont), **keine** Bilder.
-  - Name oder Pseudonym gehen **nie** mit.
+  - Name oder Pseudonym gehen **nie** mit. Ausnahme, wenn Sie die Namenserkennung nutzen: Die ausgeschnittenen
+    Namensfelder gehen in einer eigenen Anfrage ohne Klausurinhalt an das Lesemodell. Die Klassenliste und die
+    Zuordnung bleiben auf Ihrem Rechner.
 - Jede Anfrage verbietet den Anbietern, Daten zu speichern oder zum Training zu nutzen. Unter **Einstellungen** können
   Sie zusätzlich **Nur Anbieter ohne Datenspeicherung (ZDR)** einschalten.
 - **Projekt löschen** (Seite „Projekte“) entfernt alle Dateien des Projekts von der Festplatte.

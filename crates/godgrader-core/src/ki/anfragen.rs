@@ -47,7 +47,12 @@ impl ModellParameter {
         }
     }
 
-    fn body(&self, messages: Value, schema: Option<(&str, Value)>, provider: &Value) -> Value {
+    pub(crate) fn body(
+        &self,
+        messages: Value,
+        schema: Option<(&str, Value)>,
+        provider: &Value,
+    ) -> Value {
         let mut b = json!({
             "model": self.model,
             "messages": messages,
@@ -115,7 +120,7 @@ impl AbschreibAnfrage {
         let mut inhalt = vec![json!({
             "type": "text",
             "text": format!(
-                "Hier sind die {} Seitenbilder einer Klausur in der richtigen Reihenfolge. Mögliche Aufgabennummern: {liste}.",
+                "Hier sind die {} Seitenbilder einer Klausur in der richtigen Reihenfolge. Mögliche Aufgabennummern: {liste}. Den Namen oder das Namenskürzel des Schülers selbst (z. B. am Seitenrand oder in der Kopfzeile) nicht abschreiben.",
                 self.seiten.len()
             )
         })];

@@ -376,5 +376,15 @@ export interface FeedbackZeile { klausur_id: string; text: string; ki_text: stri
 export interface FeedbackEintrag { klausur_id: string; bezeichnung: string; status: KlausurStatus; feedback: FeedbackZeile | null }
 export interface FeedbackErgebnis { erzeugt: number; fehler: string[]; kosten: number; budget_erreicht: boolean }
 
-export interface ExportOptionen { notenliste: boolean; korrekturboegen: boolean; sammeldatei: boolean; feedback: boolean; statistik: boolean }
+export interface ExportOptionen { notenliste: boolean; korrekturboegen: boolean; sammeldatei: boolean; feedback: boolean; statistik: boolean; klarnamen: boolean }
+
+// ---- Namenserkennung ----
+export interface Schueler { id: string; vorname: string; nachname: string; pseudonym: string }
+export interface NamenOptionen { ki_lesen: boolean }
+export type NamenStatus = 'unbekannt' | 'sicher' | 'unsicher' | 'konflikt' | 'manuell'
+export interface Kandidat { schueler_id: string; punkte: number }
+export interface SeitenTreffer { seite: number; text: string; schueler_id: string | null; punkte: number; abweichend: boolean }
+export interface NamenErgebnis { schueler_id: string | null; status: NamenStatus; kandidaten: Kandidat[]; seiten: SeitenTreffer[] }
+export interface NamenDaten { klassenliste: Schueler[]; optionen: NamenOptionen; ergebnisse: Record<string, NamenErgebnis> }
+export interface NamenLauf { sicher: number; offen: number; fehler: string[]; kosten: number }
 export interface ExportBericht { ordner: string; dateien: string[]; fehlend: string[]; ohne_feedback: string[] }

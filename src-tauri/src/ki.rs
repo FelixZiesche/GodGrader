@@ -18,7 +18,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::state::AppState;
 
-fn modelle(state: &AppState) -> Vec<godgrader_core::models::ModelInfo> {
+pub(crate) fn modelle(state: &AppState) -> Vec<godgrader_core::models::ModelInfo> {
     ModelCache::load(&state.paths)
         .ok()
         .flatten()

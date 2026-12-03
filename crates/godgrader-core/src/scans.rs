@@ -96,7 +96,7 @@ pub struct Schwaerzung {
 }
 
 impl Schwaerzung {
-    fn gilt_fuer(&self, seite: u32) -> bool {
+    pub(crate) fn gilt_fuer(&self, seite: u32) -> bool {
         match &self.seiten {
             SeitenAuswahl::Alle => true,
             SeitenAuswahl::Seiten(l) => l.contains(&seite),
@@ -341,6 +341,9 @@ impl Projekt {
         for mut k in rows {
             k.seiten = self.seiten(&k.id)?;
             out.push(k);
+        }
+        if self.klarnamen.get() {
+            self.klarnamen_einsetzen(&mut out)?;
         }
         Ok(out)
     }

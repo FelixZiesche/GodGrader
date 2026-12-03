@@ -9,6 +9,11 @@ use crate::{Error, Result};
 
 /// Liest Pseudonyme. Spalte „Pseudonym“ (Groß/Klein egal), sonst die erste Spalte.
 pub fn import(path: &Path) -> Result<Vec<String>> {
+    Ok(extract(tabelle_lesen(path)?))
+}
+
+/// Liest CSV (Semikolon, Tab oder Komma) oder eine Excel-Datei als Zeilen.
+pub(crate) fn tabelle_lesen(path: &Path) -> Result<Vec<Vec<String>>> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -23,7 +28,7 @@ pub fn import(path: &Path) -> Result<Vec<String>> {
             ))
         }
     };
-    Ok(extract(rows))
+    Ok(rows)
 }
 
 fn read_csv(bytes: &[u8]) -> Result<Vec<Vec<String>>> {
