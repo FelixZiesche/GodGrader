@@ -21,7 +21,7 @@
 
   const merkKey = $derived(`godgrader.exportordner.${projekt?.id ?? ''}`)
   let ordner = $state('')
-  let optionen = $state<ExportOptionen>({ notenliste: true, korrekturboegen: true, sammeldatei: true, feedback: false, statistik: true, klarnamen: true, loesungen: true })
+  let optionen = $state<ExportOptionen>({ notenliste: true, korrekturboegen: true, sammeldatei: true, feedback: false, statistik: true, klarnamen: true, loesungen: true, praesentation: true })
   let exportiert = $state(false)
   let bericht = $state<ExportBericht | null>(null)
   /** Klausuren, die einem Schüler aus der Klassenliste zugeordnet sind. */
@@ -161,6 +161,7 @@
       </label>
       <label><input type="checkbox" bind:checked={optionen.feedback} /> Rückmeldung je Klausur (Word)</label>
       <label><input type="checkbox" bind:checked={optionen.statistik} /> Statistik (Word)</label>
+      <label title="Notenschnitt, Notenverteilung, Lösungsquote je Aufgabe mit Anforderungsbereich. Ohne Namen, zum Zeigen vor der Klasse."><input type="checkbox" bind:checked={optionen.praesentation} /> Auswertung für die Klasse (PowerPoint, ohne Namen)</label>
     </div>
     {#if zugeordnet}
       <label class="klarnamen"><input type="checkbox" bind:checked={optionen.klarnamen} /> Klarnamen statt Pseudonymen einsetzen ({zugeordnet} {zugeordnet === 1 ? 'Klausur' : 'Klausuren'} mit erkanntem Namen)</label>

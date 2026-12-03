@@ -29,6 +29,7 @@ pub fn run() {
             export::exportieren,
             export::ordner_oeffnen,
             export::korrekturbogen_oeffnen,
+            export::auswertung_oeffnen,
             pruefen::pruefdaten,
             pruefen::notenvorschau,
             pruefen::be_setzen,
