@@ -48,7 +48,7 @@
       <tbody>
         {#each liste as q, i (i)}
           <tr>
-            <td>{q.name}</td>
+            <td>{q.name}{#if !mitAufgabe && q.zusatz}<span class="hinweis"> · {q.zusatz}</span>{/if}</td>
             {#if mitAufgabe}<td>{q.zusatz ?? ''}</td>{/if}
             <td class="r">{be(q.erreicht)} / {be(q.moeglich)}</td>
             <td class="quote">

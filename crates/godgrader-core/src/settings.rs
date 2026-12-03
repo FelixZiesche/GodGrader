@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ki::strenge::Strenge;
 use crate::paths::AppPaths;
 use crate::slots::SlotSet;
 use crate::{storage, Result};
@@ -18,6 +19,8 @@ pub struct AppSettings {
     pub max_retries: u8,
     /// Hinweis beim ersten Start wurde bestätigt.
     pub hinweis_bestaetigt: bool,
+    /// Bewertungsstrenge je Anforderungsbereich.
+    pub strenge: Strenge,
 }
 
 impl Default for AppSettings {
@@ -28,6 +31,7 @@ impl Default for AppSettings {
             zdr_only: false,
             max_retries: 4,
             hinweis_bestaetigt: false,
+            strenge: Strenge::default(),
         }
     }
 }
@@ -40,6 +44,7 @@ impl AppSettings {
     pub fn save(&self, paths: &AppPaths) -> Result<()> {
         let mut s = self.clone();
         s.parallelism = s.parallelism.clamp(1, 16);
+        s.strenge = s.strenge.begrenzt();
         storage::write_json(&paths.settings_file(), &s)
     }
 }

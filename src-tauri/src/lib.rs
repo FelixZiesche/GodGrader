@@ -44,6 +44,7 @@ pub fn run() {
             ki::kosten_schaetzen,
             ki::pipeline_starten,
             ki::massstab_neu_vorbereiten,
+            ki::strenge_neu_vorbereiten,
             ki::pipeline_anhalten,
             ki::pipeline_abbrechen,
             ki::aufrufe,

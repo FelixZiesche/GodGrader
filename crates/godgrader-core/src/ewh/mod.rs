@@ -107,6 +107,23 @@ impl Aufgabe {
             .max_by(|a, b| a.be.total_cmp(&b.be))
             .map(|a| a.afb)
     }
+
+    /// AFB als kurzer Text, z. B. „AFB I“ oder „AFB II/III“.
+    pub fn afb_text(&self) -> Option<String> {
+        let mut v: Vec<Afb> = self
+            .afb
+            .iter()
+            .map(|a| a.afb)
+            .chain(self.elemente.iter().filter_map(|e| e.afb))
+            .collect();
+        v.sort();
+        v.dedup();
+        if v.is_empty() {
+            return None;
+        }
+        let t: Vec<String> = v.iter().map(|a| format!("{a:?}")).collect();
+        Some(format!("AFB {}", t.join("/")))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]

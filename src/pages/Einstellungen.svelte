@@ -3,6 +3,7 @@
   import { api, fehlertext } from '../lib/api'
   import { store } from '../lib/store.svelte'
   import PromptVorlagen from '../components/PromptVorlagen.svelte'
+  import StrengeRegler from '../components/StrengeRegler.svelte'
   import type { AppInfo, KeyInfo, KeyStatus } from '../lib/types'
 
   let keyStatus = $state<KeyStatus | null>(null)
@@ -126,6 +127,16 @@
       </div>
     </section>
   {/if}
+
+  <section class="karte">
+    <h2>Bewertungsstrenge</h2>
+    <p class="hinweis">
+      Je Anforderungsbereich, welcher Maßstab für die KI gilt. Sie vergibt die BE dann neu, es wird nichts pauschal
+      hochgerechnet. Den AFB jeder Aufgabe übernimmt GodGrader aus dem Erwartungshorizont. Schon bewertete Aufgaben
+      ändern sich erst mit „Neu bewerten“ auf der Seite Verarbeitung.
+    </p>
+    <StrengeRegler />
+  </section>
 
   <PromptVorlagen />
 

@@ -527,6 +527,15 @@ mod tests {
         // eigene Klausur nie als Beispiel
         assert!(p.massstab_beispiele("1", &ids, "k1", 3).unwrap().is_empty());
         assert_eq!(p.massstab_kandidaten().unwrap(), (vec!["k3".into()], 2));
+        // Neu bewerten nach geänderter Strenge: nur unangefasste Aufgaben
+        assert_eq!(
+            p.neu_bewerten_kandidaten(&["1".into()]).unwrap(),
+            (vec![("k3".into(), "1".into())], 2)
+        );
+        assert_eq!(
+            p.neu_bewerten_kandidaten(&["2".into()]).unwrap(),
+            (vec![], 0)
+        );
     }
 
     #[test]
