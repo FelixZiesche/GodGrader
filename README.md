@@ -257,6 +257,12 @@ zusammen höchstens 15 MB). Die Bilder in der Prüfansicht bleiben dabei in voll
 Klausuren unter **Verarbeitung** noch einmal starten. Erscheint stattdessen „zu groß für eine Anfrage“, die Klausur beim
 Import auf zwei Klausuren aufteilen.
 
+**„Die Antwort des Modells wurde abgeschnitten“.** Die KI hat mehr geschrieben (oder länger nachgedacht), als die
+Einstellung „max. Tokens“ des Slots erlaubt. GodGrader wiederholt die Anfrage dann von selbst mit doppelt so vielen
+Tokens, bei Bedarf zweimal (z. B. 16.000 → 32.000 → 64.000). Der abgeschnittene Versuch steht mit seinen Kosten im
+Kostenprotokoll. Erscheint die Meldung trotzdem, unter **Modelle** den Denkaufwand senken oder ein anderes Modell
+wählen und die Klausur unter **Verarbeitung** neu starten. Fertige Schritte werden dabei übersprungen.
+
 **„Budget erreicht“.** Erhöhen Sie das Budget oben auf der Seite **Verarbeitung** (oder unter **Projekte → Bearbeiten**)
 und starten Sie erneut.
 

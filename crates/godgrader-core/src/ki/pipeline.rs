@@ -241,8 +241,47 @@ impl Ctx {
         *r = (*r - schaetzung).max(0.0);
     }
 
-    /// Ein Modellaufruf mit Parallelitätsgrenze, Budget, Abbruch und Kostenprotokoll.
+    /// Ein Modellaufruf mit Parallelitätsgrenze, Budget, Abbruch und
+    /// Kostenprotokoll. Ist die Antwort abgeschnitten („max. Tokens“), wird
+    /// sie mit doppelt so vielen Tokens wiederholt, bis zur Grenze des Modells.
+    #[allow(clippy::too_many_arguments)]
     async fn aufrufen(
+        &self,
+        kid: &str,
+        art: SchrittArt,
+        aufgabe: &str,
+        kind: SlotKind,
+        body: &Value,
+        schaetzung: f64,
+    ) -> std::result::Result<Antwort, Abbruch> {
+        let mut erhoeht: Option<Value> = None;
+        loop {
+            let b = erhoeht.as_ref().unwrap_or(body);
+            match self
+                .aufrufen_einmal(kid, art, aufgabe, kind, b, schaetzung)
+                .await
+            {
+                Err(Abbruch::Fehler(Error::Abgeschnitten(k))) => {
+                    match aufruf::mehr_tokens(b, self.konfig.info(kind)) {
+                        Some(neu) => {
+                            tracing::info!(
+                                "Antwort abgeschnitten, neuer Versuch mit {} max. Tokens",
+                                neu["max_tokens"]
+                            );
+                            erhoeht = Some(neu);
+                        }
+                        None if erhoeht.is_some() => {
+                            return Err(Abbruch::Fehler(aufruf::noch_abgeschnitten(b)))
+                        }
+                        None => return Err(Abbruch::Fehler(Error::Abgeschnitten(k))),
+                    }
+                }
+                r => return r,
+            }
+        }
+    }
+
+    async fn aufrufen_einmal(
         &self,
         kid: &str,
         art: SchrittArt,

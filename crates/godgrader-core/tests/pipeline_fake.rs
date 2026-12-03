@@ -390,6 +390,60 @@ async fn budget_aenderung_gilt_waehrend_des_laufs() {
 }
 
 #[tokio::test]
+async fn abgeschnittene_antwort_wird_mit_mehr_tokens_wiederholt() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((paths, id, ks)) = projekt(dir.path(), None) else {
+        return;
+    };
+    let server = MockServer::start().await;
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let normal = fake(bodies.clone());
+    // Abschreiben braucht mehr als 16.000 Tokens: erst ab 32.000 vollständig
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(move |req: &Request| {
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            if body.to_string().contains("image_url") && body["max_tokens"].as_u64() < Some(32_000) {
+                return ResponseTemplate::new(200).set_body_json(json!({
+                    "model": "fake/modell",
+                    "choices": [{ "message": { "content": "{\"aufgaben\": [" }, "finish_reason": "length" }],
+                    "usage": { "prompt_tokens": 1000, "completion_tokens": 16000, "cost": 0.03 }
+                }));
+            }
+            normal(req)
+        })
+        .mount(&server)
+        .await;
+    let erg = pipeline::ausfuehren(
+        Projekt::open(&paths, &id).unwrap(),
+        client(&server),
+        konfig(false, 1),
+        vec![ks[0].clone()],
+        Steuerung::neu(),
+        Arc::new(|_e: Ereignis| {}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(erg.ende, Ende::Fertig);
+    assert_eq!(erg.fehler, 0);
+    let b = bodies.lock().unwrap();
+    let abschrift: Vec<&Value> = b
+        .iter()
+        .filter(|x| x.to_string().contains("image_url"))
+        .collect();
+    assert_eq!(abschrift.len(), 1);
+    assert_eq!(abschrift[0]["max_tokens"], 32_000);
+    // Der abgeschnittene Versuch steht mit seinen Kosten im Protokoll
+    let p = Projekt::open(&paths, &id).unwrap();
+    assert!(
+        (erg.kosten - (0.03 + 0.01 + 2.0 * 0.002)).abs() < 1e-9,
+        "{}",
+        erg.kosten
+    );
+    assert!((p.kosten_gesamt().unwrap() - erg.kosten).abs() < 1e-9);
+}
+
+#[tokio::test]
 async fn abbrechen_laesst_schritte_offen() {
     let dir = tempfile::tempdir().unwrap();
     let Some((paths, id, ks)) = projekt(dir.path(), None) else {
