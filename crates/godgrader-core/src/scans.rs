@@ -15,6 +15,21 @@ use crate::{Error, Result};
 
 pub const DPI: f32 = 300.0;
 const JPEG_QUALITAET: u8 = 90;
+/// Längste Kante beim Rendern. Fotos als PDF haben oft riesige Seitenmaße
+/// (z. B. 3000 × 4000 Punkte), mit 300 dpi wären das über 12 000 Pixel.
+pub const MAX_RENDER_KANTE: f32 = 3600.0;
+
+/// Seitenbilder für die KI: längste Kante höchstens so viele Pixel. Mehr
+/// nutzen die Modelle ohnehin nicht, Handschrift bleibt gut lesbar.
+pub const VERSAND_MAX_KANTE: u32 = 2400;
+/// Kleiner wird ein Seitenbild auch für sehr viele Seiten nicht.
+const VERSAND_MIN_KANTE: u32 = 1200;
+const VERSAND_QUALITAET: u8 = 80;
+/// Alle Bilder einer Anfrage zusammen (vor Base64). OpenRouter nimmt
+/// höchstens 30 MB an, Base64 macht ein Drittel mehr daraus.
+pub const VERSAND_GESAMT_MAX: usize = 15 * 1024 * 1024;
+/// Ein einzelnes Bild (Claude-Modelle nehmen höchstens 5 MB in Base64).
+pub const VERSAND_BILD_MAX: usize = 3 * 1024 * 1024;
 
 /// Status einer Klausur im Ablauf.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -212,11 +227,82 @@ pub fn teilen(g: &GrayImage) -> (GrayImage, GrayImage) {
 }
 
 pub fn jpeg_bytes(g: &GrayImage) -> Result<Vec<u8>> {
+    jpeg_mit_qualitaet(g, JPEG_QUALITAET)
+}
+
+fn jpeg_mit_qualitaet(g: &GrayImage, qualitaet: u8) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, JPEG_QUALITAET);
+    let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, qualitaet);
     g.write_with_encoder(enc)
         .map_err(|e| Error::Ungueltig(format!("Bild konnte nicht gespeichert werden: {e}")))?;
     Ok(out)
+}
+
+/// Verkleinert ein Bild so, dass die längste Kante höchstens `kante` ist.
+fn auf_kante(g: &GrayImage, kante: u32) -> GrayImage {
+    let (w, h) = g.dimensions();
+    let lang = w.max(h);
+    if lang <= kante {
+        return g.clone();
+    }
+    let f = kante as f64 / lang as f64;
+    let nw = ((w as f64 * f).round() as u32).max(1);
+    let nh = ((h as f64 * f).round() as u32).max(1);
+    image::imageops::resize(g, nw, nh, image::imageops::FilterType::CatmullRom)
+}
+
+/// Bereitet die gespeicherten Seitenbilder für den Versand an die KI auf:
+/// verkleinert und komprimiert sie, bis alle zusammen unter
+/// [`VERSAND_GESAMT_MAX`] und jedes einzelne unter [`VERSAND_BILD_MAX`]
+/// liegen. Die gespeicherten Bilder (für die Prüfansicht) bleiben unverändert.
+pub fn fuer_versand(jpegs: Vec<Vec<u8>>) -> Result<Vec<Vec<u8>>> {
+    verkleinern_bis(
+        jpegs,
+        VERSAND_MAX_KANTE,
+        VERSAND_MIN_KANTE,
+        VERSAND_GESAMT_MAX,
+        VERSAND_BILD_MAX,
+    )
+}
+
+fn verkleinern_bis(
+    jpegs: Vec<Vec<u8>>,
+    max_kante: u32,
+    min_kante: u32,
+    gesamt_max: usize,
+    bild_max: usize,
+) -> Result<Vec<Vec<u8>>> {
+    // Gleich beim Einlesen auf die Höchstgröße bringen, damit nie alle
+    // Seiten in voller Auflösung gleichzeitig im Speicher liegen.
+    let mut bilder = Vec::with_capacity(jpegs.len());
+    for b in jpegs {
+        let g = image::load_from_memory(&b)
+            .map_err(|e| Error::Ungueltig(format!("Seitenbild nicht lesbar: {e}")))?
+            .to_luma8();
+        drop(b);
+        bilder.push(auf_kante(&g, max_kante));
+    }
+    let mut kante = max_kante;
+    loop {
+        let aus = bilder
+            .iter()
+            .map(|g| jpeg_mit_qualitaet(&auf_kante(g, kante), VERSAND_QUALITAET))
+            .collect::<Result<Vec<_>>>()?;
+        let gesamt: usize = aus.iter().map(Vec::len).sum();
+        let groesstes = aus.iter().map(Vec::len).max().unwrap_or(0);
+        if gesamt <= gesamt_max && groesstes <= bild_max {
+            return Ok(aus);
+        }
+        if kante <= min_kante {
+            return Err(Error::Ungueltig(format!(
+                "Die {} Seitenbilder dieser Klausur sind zusammen zu groß für eine Anfrage \
+                 ({:.0} MB, auch verkleinert). Bitte die Klausur beim Import auf zwei Klausuren aufteilen.",
+                aus.len(),
+                gesamt as f64 / 1024.0 / 1024.0
+            )));
+        }
+        kante = ((kante as f64 * 0.8) as u32).max(min_kante);
+    }
 }
 
 pub fn data_url_png(img: &DynamicImage) -> Result<String> {
@@ -286,8 +372,21 @@ pub fn seitenvorschau(pdf: &Path, seite: u32, breite: i32) -> Result<String> {
     data_url_png(&DynamicImage::ImageLuma8(img.to_luma8()))
 }
 
+/// Breite in Pixeln für 300 dpi, aber höchstens [`MAX_RENDER_KANTE`] an
+/// der längsten Kante.
 fn breite_300dpi(page: &PdfPage) -> i32 {
-    (page.width().value / 72.0 * DPI).round() as i32
+    render_breite(page.width().value, page.height().value)
+}
+
+fn render_breite(breite_pt: f32, hoehe_pt: f32) -> i32 {
+    let f = DPI / 72.0;
+    let lang = breite_pt.max(hoehe_pt) * f;
+    let f = if lang > MAX_RENDER_KANTE {
+        f * MAX_RENDER_KANTE / lang
+    } else {
+        f
+    };
+    (breite_pt * f).round().max(1.0) as i32
 }
 
 // ------------------------------------------------------------------
@@ -670,6 +769,65 @@ mod tests {
         // Kontrast: Papier wird heller, Schrift bleibt dunkel
         assert!(g.get_pixel(10, 100).0[0] > 240);
         assert!(g.get_pixel(50, 150).0[0] < 80);
+    }
+
+    #[test]
+    fn render_hoechstens_max_kante() {
+        // A4 hochkant: normale 300 dpi
+        assert_eq!(render_breite(595.0, 842.0), 2479);
+        // A4 quer: 3508 px, noch unter der Grenze
+        assert_eq!(render_breite(842.0, 595.0), 3508);
+        // Handyfoto als PDF (3024 × 4032 Punkte): auf 3600 px begrenzt
+        assert_eq!(render_breite(3024.0, 4032.0), 2700);
+        assert_eq!(render_breite(4032.0, 3024.0), 3600);
+    }
+
+    /// Rauschen lässt sich kaum komprimieren, wie ein grauer Handyscan.
+    fn rauschen(w: u32, h: u32, saat: u32) -> Vec<u8> {
+        let mut x = saat.wrapping_mul(2_654_435_761).max(1);
+        let g = GrayImage::from_fn(w, h, |_, _| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            Luma([(x & 0xFF) as u8])
+        });
+        jpeg_bytes(&g).unwrap()
+    }
+
+    #[test]
+    fn versand_bleibt_unter_den_grenzen() {
+        let jpegs: Vec<Vec<u8>> = (1..=6).map(|i| rauschen(600, 840, i)).collect();
+        let vorher: usize = jpegs.iter().map(Vec::len).sum();
+        let gesamt_max = vorher / 4;
+        let aus = verkleinern_bis(jpegs, 500, 100, gesamt_max, gesamt_max / 3).unwrap();
+        assert_eq!(aus.len(), 6);
+        assert!(aus.iter().map(Vec::len).sum::<usize>() <= gesamt_max);
+        for b in &aus {
+            let g = image::load_from_memory(b).unwrap();
+            assert!(g.width().max(g.height()) <= 500);
+            // Seitenverhältnis bleibt
+            assert!((g.height() as f64 / g.width() as f64 - 1.4).abs() < 0.02);
+        }
+    }
+
+    #[test]
+    fn kleine_bilder_werden_nicht_vergroessert() {
+        let aus = verkleinern_bis(
+            vec![rauschen(300, 200, 7)],
+            2400,
+            1200,
+            usize::MAX,
+            usize::MAX,
+        )
+        .unwrap();
+        let g = image::load_from_memory(&aus[0]).unwrap();
+        assert_eq!((g.width(), g.height()), (300, 200));
+    }
+
+    #[test]
+    fn versand_zu_gross_gibt_verstaendlichen_fehler() {
+        let e = verkleinern_bis(vec![rauschen(400, 400, 3)], 400, 300, 10, 10).unwrap_err();
+        assert!(e.to_string().contains("zu groß"));
     }
 
     #[test]

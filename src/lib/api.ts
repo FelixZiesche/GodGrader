@@ -5,7 +5,7 @@ import type {
   ImportAuftrag, KlausurInfo, PdfInfo, Schwaerzung,
   ExportBericht, ExportOptionen, FeedbackEintrag, FeedbackErgebnis, StatistikAntwort,
   NamenDaten, NamenErgebnis, NamenLauf, NamenOptionen, Schueler,
-  Aufruf, Element, PromptArt, ProtokollEintrag, PruefDaten, PromptVorlage, Schaetzung, Uebersicht,
+  Aufruf, Element, Notenvorschau, PromptArt, ProtokollEintrag, PruefDaten, PromptVorlage, Schaetzung, Uebersicht,
 } from './types'
 
 /** Fehler aus Rust kommen als deutscher Text. */
@@ -97,6 +97,7 @@ export const api = {
     invoke<Element[]>('ki_hilfe_ewh', { projectId, ewh, nr }),
 
   pruefdaten: (projectId: string, klausurId: string) => invoke<PruefDaten>('pruefdaten', { projectId, klausurId }),
+  notenvorschau: (projectId: string) => invoke<Notenvorschau>('notenvorschau', { projectId }),
   beSetzen: (projectId: string, klausurId: string, elementId: string, be: number, bestaetigt: boolean) =>
     invoke<PruefDaten>('be_setzen', { projectId, klausurId, elementId, be, bestaetigt }),
   kommentarSetzen: (projectId: string, klausurId: string, elementId: string, text: string) =>

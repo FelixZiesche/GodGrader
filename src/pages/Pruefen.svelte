@@ -6,7 +6,7 @@
   import { beLesen, stuecke } from '../lib/markierung'
   import { entziffern, unklareStellen, type UnklareStelle } from '../lib/entziffern'
   import { mdZuHtml } from '../lib/markdown'
-  import type { BewertungZeile, Element, Erwartungshorizont, KlausurInfo, ProjektMeta, ProtokollEintrag, PruefDaten } from '../lib/types'
+  import type { BewertungZeile, Element, Erwartungshorizont, KlausurInfo, Notenvorschau, ProjektMeta, ProtokollEintrag, PruefDaten } from '../lib/types'
 
   type Eintrag = { nr: string; el: Element; b: BewertungZeile | undefined }
 
@@ -36,6 +36,10 @@
   let zeigeAbschrift = $state(true)
   let zeigeRand = $state(true)
   let zeigeEwh = $state(false)
+  let zeigeScan = $state(true)
+  // Vorläufiger Notenschnitt aller Klausuren
+  let vorschau = $state<Notenvorschau | null>(null)
+  let zeigeNoten = $state(false)
   let hover = $state<string | null>(null)
   // Aufgabenweise korrigieren: '' = ganze Klausur, sonst Aufgabennummer
   let aufgabeFest = $state('')
@@ -86,20 +90,54 @@
       if (typeof a.abschrift === 'boolean') zeigeAbschrift = a.abschrift
       if (typeof a.rand === 'boolean') zeigeRand = a.rand
       if (typeof a.ewh === 'boolean') zeigeEwh = a.ewh
+      if (typeof a.scan === 'boolean') zeigeScan = a.scan
+      if (typeof a.noten === 'boolean') zeigeNoten = a.noten
     } catch {
       /* egal */
     }
   }
-  function umschalten(was: 'abschrift' | 'rand' | 'ewh') {
+  function umschalten(was: 'abschrift' | 'rand' | 'ewh' | 'scan' | 'noten') {
     if (was === 'abschrift') zeigeAbschrift = !zeigeAbschrift
     else if (was === 'rand') zeigeRand = !zeigeRand
+    else if (was === 'scan') zeigeScan = !zeigeScan
+    else if (was === 'noten') zeigeNoten = !zeigeNoten
     else zeigeEwh = !zeigeEwh
     try {
-      localStorage.setItem('pruefen-ansicht', JSON.stringify({ abschrift: zeigeAbschrift, rand: zeigeRand, ewh: zeigeEwh }))
+      localStorage.setItem(
+        'pruefen-ansicht',
+        JSON.stringify({ abschrift: zeigeAbschrift, rand: zeigeRand, ewh: zeigeEwh, scan: zeigeScan, noten: zeigeNoten }),
+      )
     } catch {
       /* egal */
     }
   }
+
+  // ---------- Vorläufiger Notenschnitt ----------
+
+  const zahl = (x: number, stellen = 1) => x.toLocaleString('de-DE', { minimumFractionDigits: stellen, maximumFractionDigits: stellen })
+  const schnittText = $derived.by(() => {
+    if (!vorschau || vorschau.durchschnitt == null) return null
+    return vorschau.stufe === 'oberstufe' ? `Ø ${zahl(vorschau.durchschnitt)} NP` : `Ø Note ${zahl(vorschau.durchschnitt)}`
+  })
+  /** Stufen unter 5 NP bzw. Noten 5 und 6. */
+  const schlecht = (label: string) => (vorschau?.stufe === 'oberstufe' ? Number(label) < 5 : /^[56]/.test(label))
+  const maxAnzahl = $derived(Math.max(1, ...(vorschau?.verteilung.map((s) => s.anzahl) ?? [1])))
+
+  let vorschauTimer: ReturnType<typeof setTimeout> | undefined
+  async function vorschauLaden() {
+    if (!projekt) return
+    try {
+      vorschau = await api.notenvorschau(projekt.id)
+    } catch {
+      vorschau = null
+    }
+  }
+  // Nach jeder Änderung (neue Prüfdaten) kurz danach neu berechnen
+  $effect(() => {
+    if (!daten) return
+    clearTimeout(vorschauTimer)
+    vorschauTimer = setTimeout(vorschauLaden, 300)
+  })
 
   function schritteFuer(nr: string) {
     return daten?.schritte.filter((s) => s.aufgabe === nr && s.art !== 'abschreiben') ?? []
@@ -476,6 +514,17 @@
         </select>
         <button onclick={() => waehle(klausuren[kIndex + 1]?.id ?? null)} disabled={kIndex >= klausuren.length - 1} aria-label="nächste Klausur">▶</button>
         {#if daten}<span class="status {daten.klausur.status}">{STATUS[daten.klausur.status]}</span>{/if}
+        {#if vorschau}
+          <button
+            class="schalter schnitt"
+            class:an={zeigeNoten}
+            aria-pressed={zeigeNoten}
+            onclick={() => umschalten('noten')}
+            title="Vorläufiger Notenschnitt aller Klausuren aus den KI-Vorschlägen und Ihren BE"
+          >
+            {zeigeNoten ? '▾' : '▸'} Notenschnitt{#if schnittText}: <strong>{schnittText}</strong> <span class="hinweis">vorläufig</span>{/if}
+          </button>
+        {/if}
       </div>
       {#if ki}
         <div class="ergebnis">
@@ -506,21 +555,92 @@
       </div>
     </header>
 
+    {#if zeigeNoten && vorschau}
+      <section class="karte noten" aria-label="Vorläufiger Notenschnitt">
+        <div class="noten-kopf">
+          {#if schnittText && vorschau.durchschnitt_prozent != null}
+            <div class="schnitt-zahl">{schnittText}</div>
+            <div>{zahl(vorschau.durchschnitt_prozent)} % der BE im Schnitt · {vorschau.anzahl} {vorschau.anzahl === 1 ? 'Klausur' : 'Klausuren'}</div>
+            {#if vorschau.schlecht_prozent != null}
+              <div class:rot={vorschau.ueber_warnschwelle}>
+                {vorschau.stufe === 'oberstufe' ? 'Unter 5 NP' : 'Noten 5 und 6'}: {vorschau.schlecht_anzahl} ({zahl(vorschau.schlecht_prozent, 0)} %){#if vorschau.ueber_warnschwelle}, über der Warnschwelle von {zahl(vorschau.warnschwelle ?? 0, 0)} %{/if}
+              </div>
+            {/if}
+          {:else}
+            <div>Noch keine Klausur vollständig bewertet.</div>
+          {/if}
+          <p class="hinweis">
+            Vorläufig: KI-Vorschläge, wo Sie noch nichts geändert haben, sonst Ihre BE.{#if vorschau.freigegeben}{' '}Davon {vorschau.freigegeben} schon freigegeben.{/if}{#if vorschau.offen}{' '}{vorschau.offen} {vorschau.offen === 1 ? 'Klausur ist' : 'Klausuren sind'} noch nicht vollständig bewertet und nicht mitgezählt.{/if}
+          </p>
+        </div>
+
+        {#if vorschau.anzahl}
+          <div class="verteilung">
+            <h3>Notenverteilung</h3>
+            <div class="saeulen" role="img" aria-label="Notenverteilung: {vorschau.verteilung.filter((s) => s.anzahl).map((s) => `${s.label}: ${s.anzahl}`).join(', ')}">
+              {#each vorschau.verteilung as st (st.label)}
+                <div class="saeule" title="{vorschau.stufe === 'oberstufe' ? `${st.label} NP` : `Note ${st.label}`}: {st.anzahl} {st.anzahl === 1 ? 'Klausur' : 'Klausuren'}">
+                  <span class="anz">{st.anzahl || ''}</span>
+                  <div class="balken-s" class:schlecht={schlecht(st.label)} style="height: {(st.anzahl / maxAnzahl) * 100}%"></div>
+                  <span class="lbl">{st.label}</span>
+                </div>
+              {/each}
+            </div>
+            <p class="hinweis legende"><span class="punkt schlecht"></span> {vorschau.stufe === 'oberstufe' ? 'unter 5 NP' : 'Noten 5 und 6'}</p>
+          </div>
+
+          <div class="quoten">
+            <h3>Lösungsquote je Aufgabe</h3>
+            {#each vorschau.je_aufgabe as q (q.name)}
+              <div class="quote" title="{q.name}: {be(Math.round(q.erreicht * 10) / 10)} von {be(q.moeglich)} BE">
+                <span class="qname">{q.name.replace('Aufgabe ', '')}</span>
+                <div class="qbalken"><div style="width: {q.quote}%"></div></div>
+                <span class="qwert">{zahl(q.quote, 0)} %</span>
+              </div>
+            {/each}
+          </div>
+        {/if}
+
+        <details class="alle-klausuren">
+          <summary>Alle Klausuren als Liste</summary>
+          <table class="tabelle-k">
+            <thead><tr><th>Klausur</th><th class="r">BE</th><th class="r">%</th><th class="r">{vorschau.stufe === 'oberstufe' ? 'NP' : 'Note'}</th><th>Status</th></tr></thead>
+            <tbody>
+              {#each vorschau.zeilen as z (z.id)}
+                <tr class:aktiv={z.id === kid}>
+                  <td><button class="leise" onclick={() => waehle(z.id)}>{z.bezeichnung}</button></td>
+                  <td class="r">{z.vollstaendig ? be(Math.round(z.summe * 10) / 10) : '–'}</td>
+                  <td class="r">{z.vollstaendig ? zahl(z.prozent, 0) : '–'}</td>
+                  <td class="r">{z.vollstaendig ? (vorschau.stufe === 'oberstufe' ? (z.punkte ?? '–') : (z.note ?? '–')) : '–'}</td>
+                  <td>{z.vollstaendig ? STATUS[z.status] : 'noch nicht bewertet'}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </details>
+      </section>
+    {/if}
+
     {#if fehler}<div class="warnung" role="alert">{fehler} <button class="leise" onclick={() => (fehler = null)}>ausblenden</button></div>{/if}
     {#if meldung}<div class="karte grau meldung">{meldung}{#if freigegeben && kIndex < klausuren.length - 1} <button class="leise" onclick={() => waehle(klausuren[kIndex + 1].id)}>nächste Klausur</button>{/if}</div>{/if}
 
     {#if daten}
-      <div class="spalten" style="grid-template-columns: minmax(300px, 1.15fr) {mitteSpalte} minmax(320px, 1fr)">
-        <!-- links: Seitenbild -->
-        <section class="spalte bild">
-          <Seitenansicht projektId={projekt.id} seiten={daten.klausur.seiten} bind:aktiv={seite} />
-        </section>
+      <div class="spalten" style="grid-template-columns: {zeigeScan ? 'minmax(300px, 1.15fr) ' : ''}{mitteSpalte} minmax(320px, 1fr)">
+        <!-- links: Seitenbild (ein-/ausblendbar) -->
+        {#if zeigeScan}
+          <section class="spalte bild">
+            <Seitenansicht projektId={projekt.id} seiten={daten.klausur.seiten} bind:aktiv={seite} />
+          </section>
+        {/if}
 
         <!-- Mitte: Abschrift und Randspalte, beide ein-/ausblendbar -->
         <section class="spalte mitte">
           <div class="zeile zwischen umschalter">
             {#if gewaehlt && aufgabe}<h2>Aufgabe {aufgabe.nr}</h2>{/if}
             <div class="zeile">
+              <button class="schalter" class:an={zeigeScan} aria-pressed={zeigeScan} onclick={() => umschalten('scan')} title="Originalscan ein- oder ausblenden">
+                {zeigeScan ? '▾' : '▸'} Scan
+              </button>
               <button class="schalter" class:an={zeigeAbschrift} aria-pressed={zeigeAbschrift} onclick={() => umschalten('abschrift')} title="Abschrift ein- oder ausblenden">
                 {zeigeAbschrift ? '▾' : '▸'} Abschrift
               </button>
@@ -776,7 +896,38 @@
   .umschalter { flex-wrap: wrap; gap: 6px; }
   .schalter { font-size: 12px; padding: 2px 8px; }
   .schalter.an { background: var(--schwarz); color: var(--weiss); }
-  .paneele { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; gap: 10px; }
+  .schalter.schnitt { font-size: 13px; padding: 3px 10px; }
+  .schalter.schnitt.an .hinweis { color: var(--grau-2); }
+
+  /* Vorläufiger Notenschnitt */
+  .noten { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(320px, 1.6fr) minmax(220px, 1fr); gap: 18px; margin-bottom: 10px; align-items: start; }
+  .noten h3 { font-size: 13px; margin: 0 0 6px; }
+  .noten-kopf { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+  .schnitt-zahl { font-size: 22px; font-weight: 700; }
+  .noten .rot { color: var(--akzent); font-weight: 600; }
+  .saeulen { display: flex; align-items: flex-end; gap: 2px; height: 110px; }
+  .saeule { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
+  .saeule .anz { font-size: 11px; height: 14px; line-height: 14px; }
+  .balken-s { width: 100%; max-width: 26px; background: var(--schwarz); border-radius: 4px 4px 0 0; min-height: 0; }
+  .balken-s.schlecht { background: var(--akzent); }
+  .saeule .lbl { font-size: 11px; margin-top: 3px; border-top: 1px solid var(--grau-2); width: 100%; text-align: center; padding-top: 2px; }
+  .legende { margin: 6px 0 0; display: flex; align-items: center; gap: 5px; font-size: 12px; }
+  .punkt { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+  .punkt.schlecht { background: var(--akzent); }
+  .quoten { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+  .quote { display: grid; grid-template-columns: 34px 1fr 42px; align-items: center; gap: 6px; }
+  .qbalken { height: 8px; background: var(--grau-2); border-radius: 4px; overflow: hidden; }
+  .qbalken div { height: 100%; background: var(--schwarz); border-radius: 4px; }
+  .qwert { text-align: right; }
+  .alle-klausuren { grid-column: 1 / -1; font-size: 13px; }
+  .alle-klausuren summary { cursor: pointer; }
+  .tabelle-k { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  .tabelle-k th, .tabelle-k td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--grau-2); }
+  .tabelle-k th { background: var(--grau-2); }
+  .tabelle-k .r { text-align: right; }
+  .tabelle-k tr.aktiv td { background: var(--grau-1); font-weight: 600; }
+  /* nie kleiner als Überschrift + Textfeld, sonst schiebt sich der Inhalt übereinander (z. B. bei offenem Notenschnitt) */
+  .paneele { flex: 1; min-height: 310px; display: grid; grid-template-columns: 1fr; gap: 10px; }
   .paneel { display: flex; flex-direction: column; gap: 6px; min-height: 0; min-width: 0; }
   .paneel textarea { flex: 1; min-height: 240px; resize: none; font-size: 14px; line-height: 1.55; }
   .randtext { flex: 1; min-height: 240px; overflow: auto; white-space: pre-wrap; font-size: 14px; line-height: 1.9; border: 1px solid var(--grau-3); border-radius: var(--radius); padding: 6px 8px; }

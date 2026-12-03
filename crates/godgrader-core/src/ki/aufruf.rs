@@ -104,6 +104,49 @@ pub fn auswerten(v: &Value, info: Option<&ModelInfo>) -> Result<Antwort> {
     Ok(antwort)
 }
 
+/// Obergrenze für „max. Tokens“ beim automatischen Erhöhen, wenn die
+/// Modellbibliothek für das Modell keine eigene Grenze nennt.
+pub const MAX_TOKENS_OBERGRENZE: u64 = 65_536;
+
+/// Für einen neuen Versuch nach abgeschnittener Antwort: dieselbe Anfrage mit
+/// doppelt so vielen „max. Tokens“, höchstens bis zur Grenze des Modells.
+/// `None`, wenn kein Limit gesetzt ist oder es nicht weiter geht.
+pub fn mehr_tokens(body: &Value, info: Option<&ModelInfo>) -> Option<Value> {
+    let jetzt = body.get("max_tokens")?.as_u64()?;
+    let grenze = info
+        .and_then(|m| m.max_completion_tokens)
+        .unwrap_or(MAX_TOKENS_OBERGRENZE);
+    let neu = jetzt.saturating_mul(2).min(grenze);
+    // Kleine Schritte bringen nichts, kosten aber einen ganzen Aufruf
+    if neu < jetzt + jetzt / 4 {
+        return None;
+    }
+    let mut b = body.clone();
+    b["max_tokens"] = serde_json::json!(neu);
+    Some(b)
+}
+
+/// Fehlertext, wenn die Antwort auch nach dem Erhöhen abgeschnitten war.
+pub fn noch_abgeschnitten(body: &Value) -> Error {
+    let n = body.get("max_tokens").and_then(Value::as_u64).unwrap_or(0);
+    Error::Ungueltig(format!(
+        "Die Antwort des Modells wurde auch mit {} Tokens noch abgeschnitten. Bitte unter „Modelle“ den Denkaufwand senken oder ein anderes Modell wählen.",
+        tausender(n)
+    ))
+}
+
+fn tausender(n: u64) -> String {
+    let s = n.to_string();
+    let mut aus = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            aus.push('.');
+        }
+        aus.push(c);
+    }
+    aus
+}
+
 /// Sendet die Anfrage und wertet sie aus.
 pub async fn senden(
     client: &OpenRouter,
@@ -152,6 +195,39 @@ mod tests {
         assert!((a.nutzung.kosten - 3.0).abs() < 1e-9);
         assert!(a.nutzung.geschaetzt);
         assert_eq!(a.inhalt, "{\"a\":1}");
+    }
+
+    #[test]
+    fn mehr_tokens_verdoppelt_bis_zur_grenze() {
+        let b = json!({ "model": "x", "max_tokens": 16000 });
+        let b2 = mehr_tokens(&b, None).unwrap();
+        assert_eq!(b2["max_tokens"], 32000);
+        assert_eq!(b2["model"], "x");
+        let b3 = mehr_tokens(&b2, None).unwrap();
+        assert_eq!(b3["max_tokens"], 64000);
+        // 64.000 → 65.536 wäre nur ein kleiner Schritt
+        assert!(mehr_tokens(&b3, None).is_none());
+        // Grenze des Modells aus der Bibliothek
+        let info = ModelInfo {
+            id: "x".into(),
+            name: "x".into(),
+            provider: "x".into(),
+            created: 0,
+            context_length: None,
+            price_in_per_m: None,
+            price_out_per_m: None,
+            reads_images: true,
+            supports_reasoning: true,
+            supports_structured: true,
+            supports_temperature: true,
+            max_completion_tokens: Some(20000),
+        };
+        assert_eq!(mehr_tokens(&b, Some(&info)).unwrap()["max_tokens"], 20000);
+        // Ohne Limit lässt sich nichts erhöhen
+        assert!(mehr_tokens(&json!({ "model": "x" }), None).is_none());
+        assert!(noch_abgeschnitten(&b3)
+            .to_string()
+            .contains("64.000 Tokens"));
     }
 
     #[test]

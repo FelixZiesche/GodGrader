@@ -197,6 +197,14 @@ impl Doc {
         ));
     }
 
+    /// Absatz, der mit dem folgenden auf derselben Seite bleibt.
+    pub fn absatz_mit_naechstem(&mut self, runs: &[Run]) {
+        self.body.push_str(&format!(
+            "<w:p><w:pPr><w:keepNext/><w:spacing w:before=\"0\" w:after=\"60\"/></w:pPr>{}</w:p>",
+            runs.iter().map(Run::xml).collect::<String>()
+        ));
+    }
+
     pub fn absatz(&mut self, runs: &[Run]) {
         self.absatz_mit(runs, Ausrichtung::Links, 0, None);
     }

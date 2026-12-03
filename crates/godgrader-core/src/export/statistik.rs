@@ -269,9 +269,190 @@ pub fn berechnen(p: &Projekt, ewh: &Erwartungshorizont) -> Result<(Vec<KlausurZe
     Ok((zeilen, st))
 }
 
+/// Eine Klausur in der vorläufigen Notenübersicht.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct VorschauZeile {
+    pub id: String,
+    pub bezeichnung: String,
+    pub status: KlausurStatus,
+    /// BE der Lehrkraft, wo gesetzt, sonst KI-Vorschlag.
+    pub summe: f64,
+    pub prozent: f64,
+    pub punkte: Option<u8>,
+    pub note: Option<String>,
+    /// Alle Elemente haben einen Wert (KI oder Lehrkraft).
+    pub vollstaendig: bool,
+}
+
+/// Vorläufiger Notenschnitt über alle Klausuren, schon vor dem Korrigieren:
+/// Grundlage sind die BE der Lehrkraft, wo gesetzt, sonst die KI-Vorschläge.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct Notenvorschau {
+    pub stufe: Stufe,
+    pub zeilen: Vec<VorschauZeile>,
+    /// Klausuren mit vollständiger Bewertung (nur diese zählen).
+    pub anzahl: usize,
+    /// Klausuren ohne vollständige Bewertung.
+    pub offen: usize,
+    /// Davon schon freigegeben (endgültig).
+    pub freigegeben: usize,
+    /// Durchschnitt in NP (Oberstufe) bzw. Notenzahl (Sek I).
+    pub durchschnitt: Option<f64>,
+    pub durchschnitt_prozent: Option<f64>,
+    /// Von der besten zur schlechtesten Stufe.
+    pub verteilung: Vec<Notenstufe>,
+    pub schlecht_anzahl: usize,
+    pub schlecht_prozent: Option<f64>,
+    pub warnschwelle: Option<f64>,
+    pub ueber_warnschwelle: bool,
+    /// Lösungsquote je Aufgabe über die gezählten Klausuren.
+    pub je_aufgabe: Vec<Quote>,
+}
+
+pub fn vorschau(p: &Projekt, ewh: &Erwartungshorizont) -> Result<Notenvorschau> {
+    let meta = p.meta()?;
+    let schluessel = ewh.notenschluessel_oder_berechnet();
+    let gesamt = ewh.gesamt_be();
+    let mut v = Notenvorschau {
+        stufe: ewh.stufe,
+        warnschwelle: meta.warnschwelle_prozent,
+        ..Default::default()
+    };
+    let mut je_aufgabe = vec![0.0; ewh.aufgaben.len()];
+    let mut werte = Vec::new();
+    for k in p.klausuren()? {
+        let bew = p.bewertungen(&k.id)?;
+        let wert = |eid: &str| {
+            bew.iter()
+                .find(|b| b.element_id == eid)
+                .and_then(|b| b.final_be.or(b.ki_be))
+        };
+        let mut vollstaendig = true;
+        let mut summe = 0.0;
+        let mut aufgaben = Vec::with_capacity(ewh.aufgaben.len());
+        for a in &ewh.aufgaben {
+            let mut s = 0.0;
+            for e in &a.elemente {
+                match wert(&e.id) {
+                    Some(x) => s += x,
+                    None => vollstaendig = false,
+                }
+            }
+            summe += s;
+            aufgaben.push(s);
+        }
+        let stufe = schluessel.bewerte(summe);
+        let zeile = VorschauZeile {
+            id: k.id.clone(),
+            bezeichnung: k.bezeichnung.clone(),
+            status: k.status,
+            summe,
+            prozent: if gesamt > 0.0 {
+                summe / gesamt * 100.0
+            } else {
+                0.0
+            },
+            punkte: stufe.and_then(|s| s.punkte),
+            note: stufe.map(|s| s.note.clone()),
+            vollstaendig,
+        };
+        if vollstaendig {
+            v.anzahl += 1;
+            if k.status == KlausurStatus::Freigegeben {
+                v.freigegeben += 1;
+            }
+            for (z, s) in je_aufgabe.iter_mut().zip(&aufgaben) {
+                *z += s;
+            }
+            let w = match ewh.stufe {
+                Stufe::Oberstufe => zeile.punkte.map(|p| p as f64),
+                Stufe::Sek1 => zeile.note.as_deref().and_then(notenzahl),
+            };
+            werte.extend(w);
+        } else {
+            v.offen += 1;
+        }
+        v.zeilen.push(zeile);
+    }
+    let gezaehlt: Vec<&VorschauZeile> = v.zeilen.iter().filter(|z| z.vollstaendig).collect();
+    v.verteilung = schluessel
+        .stufen
+        .iter()
+        .map(|s| Notenstufe {
+            label: match s.punkte {
+                Some(np) => format!("{np:02}"),
+                None => s.note.clone(),
+            },
+            anzahl: gezaehlt
+                .iter()
+                .filter(|z| z.punkte == s.punkte && z.note.as_deref() == Some(s.note.as_str()))
+                .count(),
+        })
+        .collect();
+    if !werte.is_empty() {
+        v.durchschnitt = Some(werte.iter().sum::<f64>() / werte.len() as f64);
+        v.durchschnitt_prozent =
+            Some(gezaehlt.iter().map(|z| z.prozent).sum::<f64>() / gezaehlt.len() as f64);
+    }
+    v.schlecht_anzahl = werte
+        .iter()
+        .filter(|&&w| match ewh.stufe {
+            Stufe::Oberstufe => w < 5.0,
+            Stufe::Sek1 => w >= 5.0,
+        })
+        .count();
+    if v.anzahl > 0 {
+        let pz = v.schlecht_anzahl as f64 / v.anzahl as f64 * 100.0;
+        v.schlecht_prozent = Some(pz);
+        v.ueber_warnschwelle = v.warnschwelle.map(|w| pz > w + 1e-9).unwrap_or(false);
+    }
+    let n = v.anzahl as f64;
+    v.je_aufgabe = ewh
+        .aufgaben
+        .iter()
+        .zip(je_aufgabe)
+        .map(|(a, er)| quote(format!("Aufgabe {}", a.nr), None, er, a.max_be * n))
+        .collect();
+    Ok(v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vorschau_aus_ki_und_lehrkraft() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::super::testdaten::projekt(dir.path());
+        let e = super::super::testdaten::ewh();
+        // k3: nur ein Element von der Lehrkraft, Rest fehlt → zählt nicht
+        let v = vorschau(&p, &e).unwrap();
+        assert_eq!(v.zeilen.len(), 3);
+        assert_eq!((v.anzahl, v.offen, v.freigegeben), (2, 1, 2));
+        // k1: 9 von 10 BE, k2: 2 von 10 BE
+        assert!((v.durchschnitt_prozent.unwrap() - 55.0).abs() < 1e-9);
+        assert_eq!(v.verteilung.iter().map(|s| s.anzahl).sum::<usize>(), 2);
+        assert_eq!(v.schlecht_anzahl, 1);
+        assert!(v.ueber_warnschwelle);
+        assert_eq!(v.je_aufgabe[0].erreicht, 4.0);
+        assert_eq!(v.je_aufgabe[0].moeglich, 8.0);
+        // KI-Vorschläge für k3 ergänzen: jetzt zählt sie mit
+        for (eid, aufgabe, be) in [("1-2", "1", 2.0), ("2-1", "2", 4.0), ("2-2", "2", 2.0)] {
+            p.conn()
+                .execute(
+                    "INSERT INTO bewertungen (klausur_id, element_id, aufgabe, max_be, ki_be) \
+                     VALUES ('k3', ?1, ?2, ?3, ?3) \
+                     ON CONFLICT (klausur_id, element_id) DO UPDATE SET ki_be = excluded.ki_be",
+                    rusqlite::params![eid, aufgabe, be],
+                )
+                .unwrap();
+        }
+        let v = vorschau(&p, &e).unwrap();
+        assert_eq!((v.anzahl, v.offen), (3, 0));
+        let k3 = v.zeilen.iter().find(|z| z.id == "k3").unwrap();
+        assert_eq!(k3.summe, 10.0);
+        assert_eq!(k3.punkte, Some(15));
+    }
 
     #[test]
     fn median_gerade_und_ungerade() {

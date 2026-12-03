@@ -16,7 +16,7 @@ pub(crate) mod testdaten {
         let el = |id: &str, t: &str, be: f64, art: ElementArt, afb: Option<Afb>| Element {
             id: id.into(),
             titel: t.into(),
-            text: String::new(),
+            text: format!("Lösung zu **{t}**"),
             max_be: be,
             art,
             afb,

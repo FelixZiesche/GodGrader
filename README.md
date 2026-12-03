@@ -150,7 +150,8 @@ nicht angefasst haben.
 
 Hier entscheiden Sie. Die Ansicht hat drei Spalten:
 
-- **links** das Seitenbild (Zoom mit Strg + Mausrad, Verschieben mit der Maus),
+- **links** das Seitenbild (Zoom mit Strg + Mausrad, Verschieben mit der Maus). Mit dem Schalter **Scan** blenden Sie
+  es aus, wenn Sie mehr Platz für Abschrift und Bewertung brauchen,
 - **Mitte** die Abschrift der gewählten Aufgabe (Fehler der KI können Sie direkt korrigieren) und daneben
   **BE im Text**: die Stellen, für die die KI Punkte gegeben hat, mit den BE direkt dahinter. Die BE können Sie dort
   überschreiben. Mit dem dritten Schalter **Erwartungshorizont** liegt die Lösung zur gewählten Aufgabe daneben.
@@ -185,6 +186,10 @@ Weitere Hilfen in der Prüfansicht:
 - **Korrigieren: nur Aufgabe …** zeigt nur eine Aufgabe. Nach dem letzten Bestätigen geht es automatisch zum nächsten
   Schüler, immer bei derselben Aufgabe.
 - **halbe BE** schaltet halbe Punkte für das Projekt ein oder aus.
+- **Notenschnitt** (oben neben der Klausurauswahl) zeigt schon vor dem Korrigieren, wie die Klausur ungefähr ausfällt:
+  den vorläufigen Schnitt in NP bzw. als Note, die Notenverteilung, den Anteil unter 5 NP (bzw. Noten 5 und 6) und die
+  Lösungsquote je Aufgabe. Grundlage sind die KI-Vorschläge und, wo Sie schon etwas geändert haben, Ihre BE. Der Wert
+  wird nach jeder Änderung neu berechnet. Klausuren ohne vollständige Bewertung zählen noch nicht mit.
 - **Korrekturbogen öffnen** (nach dem Freigeben) öffnet den Korrekturbogen dieser einen Klausur in Word, zum Drucken
   oder Speichern. Fehlt noch die Rückmeldung, schreibt die KI sie vorher.
 - **Folgefehler:** Rechnet ein Schüler mit einem eigenen falschen Zwischenergebnis richtig weiter, zieht die KI den
@@ -203,8 +208,11 @@ geändert haben. Liegt der Anteil schlechter Noten über Ihrer Warnschwelle, ers
    können jeden Text frei ändern. Er wird gespeichert, sobald Sie das Feld verlassen.
 2. Wählen Sie, was exportiert werden soll:
    - **Notenliste** als Excel (mit einem Blatt „Statistik“) und als CSV
-   - **Korrekturbogen** je Klausur (Word): Tabelle mit Aufgabe, max. BE, erreichten BE und Kurzbegründung, Raster für den
-     AFB III, Summe, NP bzw. Note und am Ende die Rückmeldung
+   - **Korrekturbogen** je Klausur (Word): Tabelle mit Aufgabe, max. BE, erreichten BE und wo Punkte fehlen, Raster für
+     den AFB III, Summe, NP bzw. Note und die Rückmeldung. Danach folgt **„Was erwartet war“**: Für jede Teilaufgabe, in
+     der Punkte fehlen, steht dort je Bewertungselement die erwartete Lösung aus dem Erwartungshorizont, die erreichten
+     BE und Ihre Randbemerkung (oder die übernommene KI-Begründung). Elemente mit voller Punktzahl erscheinen dort nicht.
+     Schalten Sie **„Im Korrekturbogen zeigen, was erwartet war“** aus, wenn noch jemand nachschreibt.
    - **Alle Korrekturbögen in einer Datei** zum Drucken
    - **Rückmeldung** je Klausur (Word)
    - **Statistik** (Word)
@@ -254,6 +262,18 @@ Fragen Sie im Zweifel Ihren Administrator, wenn Sie GodGrader auf einem Schulrec
 
 **„Kein API-Schlüssel“ oder „Schlüssel ungültig“.** Tragen Sie den Schlüssel unter **Einstellungen** neu ein und
 klicken Sie auf **Verbindung prüfen**.
+
+**„Fehler 413: Downloaded image content cannot exceed 30MB“.** Die Seitenbilder waren zusammen zu groß für eine
+Anfrage. GodGrader verkleinert sie inzwischen vor dem Senden automatisch (längste Kante höchstens 2400 Pixel, alle
+zusammen höchstens 15 MB). Die Bilder in der Prüfansicht bleiben dabei in voller Qualität. Einfach die betroffenen
+Klausuren unter **Verarbeitung** noch einmal starten. Erscheint stattdessen „zu groß für eine Anfrage“, die Klausur beim
+Import auf zwei Klausuren aufteilen.
+
+**„Die Antwort des Modells wurde abgeschnitten“.** Die KI hat mehr geschrieben (oder länger nachgedacht), als die
+Einstellung „max. Tokens“ des Slots erlaubt. GodGrader wiederholt die Anfrage dann von selbst mit doppelt so vielen
+Tokens, bei Bedarf zweimal (z. B. 16.000 → 32.000 → 64.000). Der abgeschnittene Versuch steht mit seinen Kosten im
+Kostenprotokoll. Erscheint die Meldung trotzdem, unter **Modelle** den Denkaufwand senken oder ein anderes Modell
+wählen und die Klausur unter **Verarbeitung** neu starten. Fertige Schritte werden dabei übersprungen.
 
 **„Budget erreicht“.** Erhöhen Sie das Budget oben auf der Seite **Verarbeitung** (oder unter **Projekte → Bearbeiten**)
 und starten Sie erneut.

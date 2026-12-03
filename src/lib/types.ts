@@ -370,13 +370,40 @@ export interface Statistik {
   ueber_warnschwelle: boolean
 }
 
+export interface VorschauZeile {
+  id: string
+  bezeichnung: string
+  status: KlausurStatus
+  summe: number
+  prozent: number
+  punkte: number | null
+  note: string | null
+  vollstaendig: boolean
+}
+
+export interface Notenvorschau {
+  stufe: Stufe
+  zeilen: VorschauZeile[]
+  anzahl: number
+  offen: number
+  freigegeben: number
+  durchschnitt: number | null
+  durchschnitt_prozent: number | null
+  verteilung: { label: string; anzahl: number }[]
+  schlecht_anzahl: number
+  schlecht_prozent: number | null
+  warnschwelle: number | null
+  ueber_warnschwelle: boolean
+  je_aufgabe: Quote[]
+}
+
 export interface StatistikAntwort { zeilen: KlausurZeile[]; statistik: Statistik; label: string; aufgaben: string[] }
 
 export interface FeedbackZeile { klausur_id: string; text: string; ki_text: string; aktualisiert: string }
 export interface FeedbackEintrag { klausur_id: string; bezeichnung: string; status: KlausurStatus; feedback: FeedbackZeile | null }
 export interface FeedbackErgebnis { erzeugt: number; fehler: string[]; kosten: number; budget_erreicht: boolean }
 
-export interface ExportOptionen { notenliste: boolean; korrekturboegen: boolean; sammeldatei: boolean; feedback: boolean; statistik: boolean; klarnamen: boolean }
+export interface ExportOptionen { notenliste: boolean; korrekturboegen: boolean; sammeldatei: boolean; feedback: boolean; statistik: boolean; klarnamen: boolean; loesungen: boolean }
 
 // ---- Namenserkennung ----
 export interface Schueler { id: string; vorname: string; nachname: string; pseudonym: string }
