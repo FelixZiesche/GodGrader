@@ -69,6 +69,7 @@ export const api = {
   pipelineUebersicht: (projectId: string) => invoke<Uebersicht>('pipeline_uebersicht', { projectId }),
   kostenSchaetzen: (projectId: string, klausurIds: string[]) =>
     invoke<Schaetzung>('kosten_schaetzen', { projectId, klausurIds }),
+  auswertungOeffnen: (projectId: string) => invoke<string>('auswertung_oeffnen', { projectId }),
   korrekturbogenOeffnen: (projectId: string, klausurId: string) =>
     invoke<{ pfad: string; hinweis: string }>('korrekturbogen_oeffnen', { projectId, klausurId }),
   massstabNeuVorbereiten: (projectId: string) => invoke<string[]>('massstab_neu_vorbereiten', { projectId }),

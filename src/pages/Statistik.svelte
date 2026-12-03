@@ -29,9 +29,32 @@
 
   const maxAnzahl = $derived(Math.max(1, ...(st?.notenspiegel.map((n) => n.anzahl) ?? [1])))
   const schlechtText = $derived(oberstufe ? 'unter 5 NP' : 'Noten 5 und 6')
+
+  let folienLaeuft = $state(false)
+  async function folienOeffnen() {
+    if (!projekt) return
+    folienLaeuft = true
+    fehlerFolien = null
+    try {
+      await api.auswertungOeffnen(projekt.id)
+    } catch (e) {
+      fehlerFolien = fehlertext(e)
+    } finally {
+      folienLaeuft = false
+    }
+  }
+  let fehlerFolien = $state<string | null>(null)
 </script>
 
-<h1>Statistik</h1>
+<div class="kopfzeile">
+  <h1>Statistik</h1>
+  {#if st && st.anzahl > 0}
+    <button onclick={folienOeffnen} disabled={folienLaeuft} title="Notenschnitt, Notenverteilung und Lösungsquote je Aufgabe mit Anforderungsbereich als Folien zur Besprechung. Ohne Namen.">
+      {folienLaeuft ? 'Erstellt …' : 'Auswertung als PowerPoint öffnen'}
+    </button>
+  {/if}
+</div>
+{#if fehlerFolien}<div class="warnung" role="alert">{fehlerFolien}</div>{/if}
 
 {#snippet quoten(titel: string, liste: Quote[], mitAufgabe = false)}
   <section class="karte">
@@ -171,6 +194,7 @@
 {/if}
 
 <style>
+  .kopfzeile { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   section { margin-bottom: 14px; }
   .warnung { margin-bottom: 12px; }
   h2 { font-size: 15px; margin: 0 0 10px; }

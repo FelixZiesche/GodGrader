@@ -181,6 +181,42 @@ pub async fn korrekturbogen_oeffnen(
     })
 }
 
+/// Erzeugt die Auswertungs-PowerPoint für die Klasse in einem temporären
+/// Ordner und öffnet sie im Standardprogramm (meist PowerPoint).
+#[tauri::command]
+pub async fn auswertung_oeffnen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<String> {
+    use tauri_plugin_opener::OpenerExt;
+    let paths = state.paths.clone();
+    let pfad = tauri::async_runtime::spawn_blocking(move || -> Result<std::path::PathBuf> {
+        let p = Projekt::open(&paths, &project_id)?;
+        let (name, bytes) = ausgabe::auswertung_einzeln(&p)?;
+        let ordner = std::env::temp_dir().join("GodGrader");
+        std::fs::create_dir_all(&ordner)?;
+        let ziel = ordner.join(&name);
+        // Ist die Datei noch in PowerPoint geöffnet, ist sie gesperrt: dann mit Zeitstempel.
+        if std::fs::write(&ziel, &bytes).is_ok() {
+            return Ok(ziel);
+        }
+        let zeit = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let ziel = ordner.join(name.replace(".pptx", &format!("_{zeit}.pptx")));
+        std::fs::write(&ziel, &bytes)?;
+        Ok(ziel)
+    })
+    .await
+    .map_err(|e| Error::Ungueltig(e.to_string()))??;
+    app.opener()
+        .open_path(pfad.display().to_string(), None::<&str>)
+        .map_err(|e| Error::Ungueltig(format!("Datei erstellt, aber nicht geöffnet: {e}")))?;
+    Ok(pfad.display().to_string())
+}
+
 /// Öffnet den Exportordner im Dateimanager. Nur Ordner, keine Dateien.
 #[tauri::command]
 pub fn ordner_oeffnen(app: tauri::AppHandle, ordner: String) -> Result<()> {

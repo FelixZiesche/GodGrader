@@ -2,6 +2,8 @@
 
 pub mod ausgabe;
 pub mod docx;
+pub mod pptx;
+pub mod praesentation;
 pub mod statistik;
 
 #[cfg(test)]

@@ -21,7 +21,7 @@
 
   const merkKey = $derived(`godgrader.exportordner.${projekt?.id ?? ''}`)
   let ordner = $state('')
-  let optionen = $state<ExportOptionen>({ notenliste: true, korrekturboegen: true, sammeldatei: true, feedback: false, statistik: true, loesungen: true })
+  let optionen = $state<ExportOptionen>({ notenliste: true, korrekturboegen: true, sammeldatei: true, feedback: false, statistik: true, loesungen: true, praesentation: true })
   let exportiert = $state(false)
   let bericht = $state<ExportBericht | null>(null)
 
@@ -157,6 +157,7 @@
       </label>
       <label><input type="checkbox" bind:checked={optionen.feedback} /> Rückmeldung je Klausur (Word)</label>
       <label><input type="checkbox" bind:checked={optionen.statistik} /> Statistik (Word)</label>
+      <label title="Notenschnitt, Notenverteilung, Lösungsquote je Aufgabe mit Anforderungsbereich. Ohne Namen, zum Zeigen vor der Klasse."><input type="checkbox" bind:checked={optionen.praesentation} /> Auswertung für die Klasse (PowerPoint, ohne Namen)</label>
     </div>
     {#if optionen.feedback && ohneFeedback.length}
       <p class="hinweis">Ohne Rückmeldung und daher ohne Feedback-Datei: {ohneFeedback.map((e) => e.bezeichnung).join(', ')}. Erzeugen geht weiter unten.</p>

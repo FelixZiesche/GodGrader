@@ -24,6 +24,8 @@ pub struct ExportOptionen {
     pub statistik: bool,
     /// Im Korrekturbogen bei fehlenden Punkten die erwartete Lösung zeigen.
     pub loesungen: bool,
+    /// Auswertungs-PowerPoint für die Besprechung mit der Klasse.
+    pub praesentation: bool,
 }
 
 impl Default for ExportOptionen {
@@ -35,6 +37,7 @@ impl Default for ExportOptionen {
             feedback: false,
             statistik: true,
             loesungen: true,
+            praesentation: true,
         }
     }
 }
@@ -967,6 +970,27 @@ pub fn korrekturbogen_einzeln(p: &Projekt, kid: &str) -> Result<(String, Vec<u8>
     Ok((name, d.bytes()?))
 }
 
+/// Auswertungs-PowerPoint der freigegebenen Klausuren: (Dateiname, Datei).
+/// Enthält nur Klassenwerte, keine Namen.
+pub fn auswertung_einzeln(p: &Projekt) -> Result<(String, Vec<u8>)> {
+    let ewh = p
+        .ewh()?
+        .ok_or_else(|| Error::Ungueltig("Kein Erwartungshorizont im Projekt.".into()))?;
+    let meta = p.meta()?;
+    let (zeilen, st) = statistik::berechnen(p, &ewh)?;
+    if zeilen.is_empty() {
+        return Err(Error::Ungueltig(
+            "Noch keine Klausur freigegeben. Die Auswertung enthält nur freigegebene Klausuren."
+                .into(),
+        ));
+    }
+    let name = format!("Auswertung_{}.pptx", dateiname(&meta.titel));
+    Ok((
+        name,
+        super::praesentation::auswertung_pptx(&ewh, &meta, &st)?,
+    ))
+}
+
 /// Schreibt alle gewählten Exporte in `ordner`.
 pub fn exportieren(p: &Projekt, ordner: &Path, opt: &ExportOptionen) -> Result<ExportBericht> {
     let ewh = p
@@ -1054,6 +1078,14 @@ pub fn exportieren(p: &Projekt, ordner: &Path, opt: &ExportOptionen) -> Result<E
             ordner,
             &format!("Statistik_{projekt}.docx"),
             &statistik_doc(&ewh, &meta, &st).bytes()?,
+            &mut bericht,
+        )?;
+    }
+    if opt.praesentation {
+        schreiben(
+            ordner,
+            &format!("Auswertung_{projekt}.pptx"),
+            &super::praesentation::auswertung_pptx(&ewh, &meta, &st)?,
             &mut bericht,
         )?;
     }
@@ -1167,6 +1199,7 @@ mod export_tests {
             "Korrekturboegen_11.1_Klausur.docx",
             "Feedback_Edler_Kranich_11.1_Klausur.docx",
             "Statistik_11.1_Klausur.docx",
+            "Auswertung_11.1_Klausur.pptx",
         ] {
             assert!(ziel.join(f).exists(), "{f} fehlt");
         }
