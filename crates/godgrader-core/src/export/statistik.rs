@@ -222,7 +222,7 @@ pub fn berechnen(p: &Projekt, ewh: &Erwartungshorizont) -> Result<(Vec<KlausurZe
         let erreicht: f64 = zeilen.iter().map(|z| z.je_aufgabe[ai]).sum();
         st.je_aufgabe.push(quote(
             format!("Aufgabe {}", a.nr),
-            None,
+            a.afb_text(),
             erreicht,
             a.max_be * n,
         ));
@@ -411,7 +411,7 @@ pub fn vorschau(p: &Projekt, ewh: &Erwartungshorizont) -> Result<Notenvorschau> 
         .aufgaben
         .iter()
         .zip(je_aufgabe)
-        .map(|(a, er)| quote(format!("Aufgabe {}", a.nr), None, er, a.max_be * n))
+        .map(|(a, er)| quote(format!("Aufgabe {}", a.nr), a.afb_text(), er, a.max_be * n))
         .collect();
     Ok(v)
 }

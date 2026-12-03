@@ -358,6 +358,7 @@ mod tests {
             vorlagen: Vorlagen::standard(),
             unklar_schwelle: None,
             massstab: false,
+            strenge: Default::default(),
         };
         let erg = erzeugen(
             p,

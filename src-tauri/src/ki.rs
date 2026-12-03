@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use godgrader_core::ewh::{Element, Erwartungshorizont};
+use godgrader_core::ewh::{Afb, Element, Erwartungshorizont};
+use godgrader_core::ki::anfragen::BewertAufgabe;
 use godgrader_core::ki::ewh_hilfe;
 use godgrader_core::ki::pipeline::{self, Ereignis, LaufErgebnis, PipelineKonfig, Steuerung};
 use godgrader_core::ki::prompts::{self, PromptArt, PromptVorlage, Vorlagen};
@@ -36,6 +37,7 @@ pub(crate) fn konfig(state: &AppState) -> Result<PipelineKonfig> {
         vorlagen: Vorlagen::laden(&state.paths)?,
         unklar_schwelle: Some(pipeline::UNKLAR_SCHWELLE),
         massstab: true,
+        strenge: s.strenge,
     })
 }
 
@@ -181,6 +183,71 @@ pub fn massstab_neu_vorbereiten(
         p.schritte_loeschen(kid, SchrittArt::Zweitmeinung, None)?;
     }
     Ok(kandidaten)
+}
+
+#[derive(Serialize)]
+pub struct StrengeNeu {
+    /// Klausuren mit neu zu bewertenden Aufgaben.
+    pub klausur_ids: Vec<String>,
+    /// Aufgaben im gewählten AFB laut Erwartungshorizont.
+    pub aufgaben: Vec<String>,
+    /// Zahl der Aufgaben (über alle Klausuren), die neu bewertet werden.
+    pub neu: usize,
+    /// Schon von der Lehrkraft bearbeitete Aufgaben: bleiben, wie sie sind.
+    pub uebersprungen: usize,
+}
+
+/// „Neu bewerten“ nach geänderter Bewertungsstrenge: setzt die Bewertung
+/// aller Aufgaben im gewählten AFB zurück, die die Lehrkraft noch nicht
+/// angefasst hat. Danach startet die Oberfläche den Lauf wie gewohnt.
+#[tauri::command]
+pub fn strenge_neu_vorbereiten(
+    state: State<'_, AppState>,
+    project_id: String,
+    afb: Afb,
+) -> Result<StrengeNeu> {
+    if laeuft(&state, &project_id) {
+        return Err(Error::Ungueltig(
+            "Für dieses Projekt läuft bereits eine Verarbeitung.".into(),
+        ));
+    }
+    let p = Projekt::open(&state.paths, &project_id)?;
+    let ewh = p.ewh()?.ok_or_else(|| {
+        Error::Ungueltig("Bitte zuerst einen Erwartungshorizont importieren.".into())
+    })?;
+    let aufgaben: Vec<String> = ewh
+        .aufgaben
+        .iter()
+        .filter(|a| BewertAufgabe::aus(a).afb.contains(&afb))
+        .map(|a| a.nr.clone())
+        .collect();
+    if aufgaben.is_empty() {
+        return Err(Error::Ungueltig(format!(
+            "Im Erwartungshorizont ist keine Aufgabe dem AFB {afb:?} zugeordnet. Das lässt sich unter „Erwartungshorizont“ je Aufgabe einstellen."
+        )));
+    }
+    let (paare, uebersprungen) = p.neu_bewerten_kandidaten(&aufgaben)?;
+    if paare.is_empty() {
+        return Err(Error::Ungueltig(if uebersprungen > 0 {
+            format!("Alle Aufgaben im AFB {afb:?} haben Sie schon bearbeitet. Es gibt nichts neu zu bewerten.")
+        } else {
+            format!("Für die Aufgaben im AFB {afb:?} gibt es noch keine KI-Bewertung. Bitte zuerst die Klausuren verarbeiten.")
+        }));
+    }
+    let mut klausur_ids: Vec<String> = Vec::new();
+    for (kid, nr) in &paare {
+        p.schritte_loeschen(kid, SchrittArt::Bewerten, Some(nr))?;
+        p.schritte_loeschen(kid, SchrittArt::Zweitmeinung, Some(nr))?;
+        if !klausur_ids.contains(kid) {
+            klausur_ids.push(kid.clone());
+        }
+    }
+    Ok(StrengeNeu {
+        klausur_ids,
+        aufgaben,
+        neu: paare.len(),
+        uebersprungen,
+    })
 }
 
 #[tauri::command]

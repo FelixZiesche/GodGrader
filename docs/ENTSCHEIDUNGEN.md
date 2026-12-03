@@ -115,3 +115,14 @@ Kleinere Entscheidungen, die während der Entwicklung getroffen wurden. Neueste 
 | Kennzahlen | Durchschnitt, Median, Spannweite in NP (Oberstufe) bzw. Notenzahl ohne Tendenz (Sek I). Lösungsquote = erreichte BE / mögliche BE aller freigegebenen Klausuren. Die drei schwächsten Elemente nach Lösungsquote. „Geändert“ zählt Elemente, deren finale BE vom KI-Vorschlag abweicht. | |
 | Notenspiegel in Word | Als Tabelle mit grau gefüllten Zellen statt als eingebettetes Diagramm. | Bleibt schwarz-weiß, druckt sauber und braucht kein Diagrammobjekt. |
 | Exportordner | Frei wählbar, wird je Projekt auf diesem Rechner gemerkt. „Ordner öffnen“ öffnet ihn im Dateimanager. | |
+
+## Bewertungsstrenge je Anforderungsbereich
+
+| Thema | Entscheidung | Begründung |
+|---|---|---|
+| Regler | Je AFB fünf Stufen von „deutlich großzügiger“ bis „deutlich strenger“, Standard „normal“. Gilt für alle Projekte (App-Einstellung), einstellbar unter „Einstellungen“ und auf der Seite „Verarbeitung“. | Der Maßstab ist eine Gewohnheit der Lehrkraft, nicht der einzelnen Klausur. |
+| Wirkung | Die KI bekommt im Nutzertext der Bewertung (nicht in der bearbeitbaren Vorlage) eine Anweisung je betroffenem AFB und vergibt die BE neu. Nichts wird pauschal hochgerechnet. Auch großzügig gilt: BE nur für Inhalte, die in der Abschrift stehen. | Fairer als ein Faktor, und jede BE bleibt begründet. |
+| AFB der Elemente | Eigener AFB des Elements, sonst der einzige AFB der Aufgabe. Bei gemischten Aufgaben ohne Element-AFB ordnet die KI anhand der Anweisungen selbst zu. | |
+| Maßstab-Beispiele | Ist eine Strenge verstellt, übernimmt die KI aus den Beispielen nur die Auslegung, die Strenge kommt aus dem Regler. | Die Beispiele können vor dem Verstellen entstanden sein. |
+| Neu bewerten | „Neu bewerten“ je AFB setzt alle Aufgaben dieses AFB zurück, die die Lehrkraft noch nicht angefasst hat (keine BE, Bestätigung oder Bemerkung), in nicht freigegebenen Klausuren. Danach Kostenschätzung und Lauf wie gewohnt. | Eigene Korrekturen gehen nie verloren. |
+| Anzeige | Lösungsquote je Aufgabe zeigt den AFB („1a · AFB I“), in der Prüfansicht, der Statistik und den Exporten. | Wunsch Felix. |

@@ -593,7 +593,7 @@
             <h3>Lösungsquote je Aufgabe</h3>
             {#each vorschau.je_aufgabe as q (q.name)}
               <div class="quote" title="{q.name}: {be(Math.round(q.erreicht * 10) / 10)} von {be(q.moeglich)} BE">
-                <span class="qname">{q.name.replace('Aufgabe ', '')}</span>
+                <span class="qname">{q.name.replace('Aufgabe ', '')}{#if q.zusatz}<span class="qafb"> · {q.zusatz}</span>{/if}</span>
                 <div class="qbalken"><div style="width: {q.quote}%"></div></div>
                 <span class="qwert">{zahl(q.quote, 0)} %</span>
               </div>
@@ -915,7 +915,9 @@
   .punkt { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
   .punkt.schlecht { background: var(--akzent); }
   .quoten { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
-  .quote { display: grid; grid-template-columns: 34px 1fr 42px; align-items: center; gap: 6px; }
+  .quote { display: grid; grid-template-columns: minmax(34px, max-content) 1fr 42px; align-items: center; gap: 6px; }
+  .qname { white-space: nowrap; }
+  .qafb { color: var(--grau-4); }
   .qbalken { height: 8px; background: var(--grau-2); border-radius: 4px; overflow: hidden; }
   .qbalken div { height: 100%; background: var(--schwarz); border-radius: 4px; }
   .qwert { text-align: right; }
