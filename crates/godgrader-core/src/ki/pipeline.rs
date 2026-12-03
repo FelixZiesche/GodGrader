@@ -465,7 +465,10 @@ async fn abschreiben(ctx: &Ctx, kid: &str) -> std::result::Result<(), Abbruch> {
         match schema::json_aus_text(&a.inhalt)
             .and_then(|v| schema::abschrift_lesen(v, anfrage.aufgabennummern()))
         {
-            Ok(erg) => {
+            Ok(mut erg) => {
+                // Namen aus der Klassenliste lokal durch „[Name]“ ersetzen,
+                // bevor die Abschrift gespeichert und bewertet wird.
+                ctx.projekt().namen_in_abschrift_ersetzen(kid, &mut erg)?;
                 let unsicher: usize = erg.aufgaben.iter().map(|x| x.unsichere_stellen.len()).sum();
                 ctx.projekt()
                     .abschrift_speichern(kid, &erg, anfrage.aufgabennummern())?;

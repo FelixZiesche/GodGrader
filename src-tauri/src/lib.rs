@@ -4,6 +4,7 @@
 mod commands;
 mod export;
 mod ki;
+mod namen;
 mod pruefen;
 mod state;
 
@@ -88,6 +89,13 @@ pub fn run() {
             commands::get_pseudonyme,
             commands::set_pseudonyme,
             commands::pseudonyme_importieren,
+            namen::namen_daten,
+            namen::klassenliste_importieren,
+            namen::klassenliste_leeren,
+            namen::namen_optionen_setzen,
+            namen::namen_zuordnen,
+            namen::namensfelder_vorschau,
+            namen::namen_erkennen,
             commands::bezeichnung_vorschlaege,
         ])
         .run(tauri::generate_context!())

@@ -22,6 +22,8 @@ pub struct ExportOptionen {
     pub sammeldatei: bool,
     pub feedback: bool,
     pub statistik: bool,
+    /// Klarnamen aus der Klassenliste statt Pseudonymen einsetzen.
+    pub klarnamen: bool,
     /// Im Korrekturbogen bei fehlenden Punkten die erwartete Lösung zeigen.
     pub loesungen: bool,
     /// Auswertungs-PowerPoint für die Besprechung mit der Klasse.
@@ -36,6 +38,7 @@ impl Default for ExportOptionen {
             sammeldatei: true,
             feedback: false,
             statistik: true,
+            klarnamen: true,
             loesungen: true,
             praesentation: true,
         }
@@ -85,11 +88,14 @@ fn prozent(v: f64) -> String {
 
 /// „Pseudonym“, wenn eine Pseudonymliste genutzt wird, sonst „Name“.
 pub fn bezeichnungs_label(p: &Projekt) -> Result<&'static str> {
-    Ok(if p.pseudonyme()?.is_empty() {
-        "Name"
-    } else {
-        "Pseudonym"
-    })
+    let klarnamen = p.klarnamen.get() && p.namen_alle()?.values().any(|e| e.status.gilt());
+    Ok(
+        if klarnamen || (p.pseudonyme()?.is_empty() && p.klassenliste()?.is_empty()) {
+            "Name"
+        } else {
+            "Pseudonym"
+        },
+    )
 }
 
 fn titel_mit(ewh: &Erwartungshorizont, zusatz: &str) -> String {
@@ -952,6 +958,8 @@ pub fn korrekturbogen_einzeln(p: &Projekt, kid: &str) -> Result<(String, Vec<u8>
     let ewh = p
         .ewh()?
         .ok_or_else(|| Error::Ungueltig("Kein Erwartungshorizont im Projekt.".into()))?;
+    // Die Lehrkraft druckt den Bogen aus: Klarname, wenn bekannt
+    p.mit_klarnamen(true);
     let k = p.klausur(kid)?;
     if k.status != KlausurStatus::Freigegeben {
         return Err(Error::Ungueltig(
@@ -993,6 +1001,7 @@ pub fn auswertung_einzeln(p: &Projekt) -> Result<(String, Vec<u8>)> {
 
 /// Schreibt alle gewählten Exporte in `ordner`.
 pub fn exportieren(p: &Projekt, ordner: &Path, opt: &ExportOptionen) -> Result<ExportBericht> {
+    p.mit_klarnamen(opt.klarnamen);
     let ewh = p
         .ewh()?
         .ok_or_else(|| Error::Ungueltig("Kein Erwartungshorizont im Projekt.".into()))?;
@@ -1249,5 +1258,51 @@ mod export_tests {
         if let Ok(d) = std::env::var("GODGRADER_EXPORT_DIR") {
             exportieren(&p, Path::new(&d), &opt).unwrap();
         }
+    }
+
+    #[test]
+    fn export_mit_klarnamen() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::super::testdaten::projekt(dir.path());
+        let klasse = p
+            .klassenliste_setzen(&[
+                ("Maria".into(), "Butzert".into()),
+                ("Lukas".into(), "Schmidt".into()),
+            ])
+            .unwrap();
+        let maria = klasse.iter().find(|s| s.vorname == "Maria").unwrap();
+        p.namen_zuordnen("k1", Some(&maria.id)).unwrap();
+        let pseudo = p.klausur("k1").unwrap().bezeichnung;
+        assert_eq!(pseudo, maria.pseudonym);
+        let ziel = dir.path().join("export");
+        let b = exportieren(&p, &ziel, &ExportOptionen::default()).unwrap();
+        assert!(
+            ziel.join("Korrekturbogen_Maria_Butzert_11.1_Klausur.docx")
+                .exists(),
+            "{:?}",
+            b.dateien
+        );
+        let csv = std::fs::read_to_string(ziel.join("Notenliste_11.1_Klausur.csv")).unwrap();
+        assert!(csv.contains("Maria Butzert;3;6;9"));
+        assert!(csv.contains("Kluger Dachs;"));
+        // Ohne Klarnamen bleibt das Pseudonym
+        let ziel2 = dir.path().join("export2");
+        let opt = ExportOptionen {
+            klarnamen: false,
+            ..Default::default()
+        };
+        exportieren(
+            &Projekt::open(
+                &crate::paths::AppPaths::new(dir.path()),
+                &p.meta().unwrap().id,
+            )
+            .unwrap(),
+            &ziel2,
+            &opt,
+        )
+        .unwrap();
+        let csv = std::fs::read_to_string(ziel2.join("Notenliste_11.1_Klausur.csv")).unwrap();
+        assert!(!csv.contains("Maria Butzert"));
+        assert!(csv.contains(&format!("{pseudo};3;6;9")));
     }
 }

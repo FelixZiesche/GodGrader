@@ -5,6 +5,7 @@ pub mod anfragen;
 pub mod aufruf;
 pub mod ewh_hilfe;
 pub mod feedback;
+pub mod namen_lesen;
 pub mod pipeline;
 pub mod prompts;
 pub mod schaetzung;
