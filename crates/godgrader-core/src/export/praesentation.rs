@@ -359,15 +359,13 @@ fn folie_verteilung(st: &Statistik) -> Folie {
                 } else {
                     (xa, xb - xa)
                 };
-                achse.push(
-                    f.text(
-                        r(lx, basis + 0.62, lb, 0.35),
-                        vec![Absatz::neu(
+                achse.push(f.text(
+                    r(lx, basis + 0.62, lb, 0.35),
+                    vec![Absatz::neu(
                             vec![Lauf::t(format!("Note {note}"), KLEIN).farbe(LEISE)],
                         )
                         .mitte()],
-                    ),
-                );
+                ));
             }
         }
     }
