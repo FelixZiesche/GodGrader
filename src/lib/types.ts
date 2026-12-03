@@ -19,6 +19,21 @@ export interface AppSettings {
   zdr_only: boolean
   max_retries: number
   hinweis_bestaetigt: boolean
+  strenge: Strenge
+}
+
+/** Bewertungsstrenge je AFB: −2 deutlich großzügiger … 0 normal … +2 deutlich strenger. */
+export interface Strenge {
+  afb_i: number
+  afb_ii: number
+  afb_iii: number
+}
+
+export interface StrengeNeu {
+  klausur_ids: string[]
+  aufgaben: string[]
+  neu: number
+  uebersprungen: number
 }
 
 export interface ModelInfo {

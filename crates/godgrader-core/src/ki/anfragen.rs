@@ -14,7 +14,8 @@ use serde_json::{json, Value};
 use super::prompts::fuellen;
 use super::schema;
 use super::speicher::MassstabBeispiel;
-use crate::ewh::{be_text, Aufgabe, ElementArt, Erwartungshorizont, Stufe};
+use super::strenge::{self, Strenge};
+use crate::ewh::{be_text, Afb, Aufgabe, ElementArt, Erwartungshorizont, Stufe};
 use crate::models::ModelInfo;
 use crate::slots::SlotConfig;
 
@@ -150,6 +151,8 @@ pub struct BewertElement {
     pub text: String,
     pub max_be: f64,
     pub raster: bool,
+    /// AFB des Elements (eigener Eintrag oder einziger AFB der Aufgabe).
+    pub afb: Option<Afb>,
 }
 
 /// Aufgabe aus dem Erwartungshorizont für die Bewertung.
@@ -160,11 +163,24 @@ pub struct BewertAufgabe {
     pub max_be: f64,
     pub loesung: String,
     pub elemente: Vec<BewertElement>,
+    /// Alle AFB der Aufgabe (AFB-Übersicht und Elemente), sortiert.
+    pub afb: Vec<Afb>,
 }
 
 impl BewertAufgabe {
     pub fn aus(a: &Aufgabe) -> Self {
+        let mut afb: Vec<Afb> = a
+            .afb
+            .iter()
+            .map(|x| x.afb)
+            .chain(a.elemente.iter().filter_map(|e| e.afb))
+            .collect();
+        afb.sort();
+        afb.dedup();
+        // Einziger AFB der Aufgabe gilt für Elemente ohne eigenen Eintrag.
+        let einziger = (a.afb.len() == 1).then(|| a.afb[0].afb);
         BewertAufgabe {
+            afb,
             nr: a.nr.clone(),
             text: a.text.clone(),
             max_be: a.max_be,
@@ -178,6 +194,7 @@ impl BewertAufgabe {
                     text: e.text.clone(),
                     max_be: e.max_be,
                     raster: e.art == ElementArt::Raster,
+                    afb: e.afb.or(einziger),
                 })
                 .collect(),
         }
@@ -199,6 +216,8 @@ pub struct BewertAnfrage {
     /// Von der Lehrkraft bestätigte Bewertungen derselben Aufgabe bei
     /// anderen Schülern: ihr Maßstab.
     pub beispiele: Vec<MassstabBeispiel>,
+    /// Bewertungsstrenge der Lehrkraft je AFB.
+    pub strenge: Strenge,
 }
 
 /// Längste Abschrift eines Maßstab-Beispiels (Zeichen), damit die Anfrage
@@ -255,10 +274,15 @@ impl BewertAnfrage {
             // Text eingerückt und zeilengetreu: Tabellen im Erwartungshorizont
             // bleiben lesbar (früher alles in eine Zeile gequetscht).
             let text: Vec<&str> = e.text.trim().lines().collect();
+            let afb = match (e.afb, self.strenge.ist_normal()) {
+                (Some(x), false) => format!(" [AFB {x:?}]"),
+                _ => String::new(),
+            };
             t.push_str(&format!(
-                "- element_id `{}`{} – {} (max. {} BE){}\n",
+                "- element_id `{}`{}{} – {} (max. {} BE){}\n",
                 e.id,
                 if e.raster { " [Rasterkriterium]" } else { "" },
+                afb,
                 e.titel.trim(),
                 be_text(e.max_be),
                 if text.is_empty() { "" } else { ":" }
@@ -276,6 +300,7 @@ impl BewertAnfrage {
             ));
         }
         t.push_str("\nAndere sachlich richtige Lösungen sind gleichwertig.\n");
+        t.push_str(&strenge::abschnitt(&self.strenge, &a.afb));
         let vorher: Vec<_> = self
             .vorher
             .iter()
@@ -291,7 +316,12 @@ impl BewertAnfrage {
         }
         if !self.beispiele.is_empty() {
             t.push_str("\n## Maßstab der Lehrkraft: so hat sie diese Aufgabe bei anderen Schülern bewertet\n");
-            t.push_str("Übernimm ihre Strenge und Auslegung. Bewertet wird aber nur die Abschrift unten.\n");
+            let strenge_text = strenge::abschnitt(&self.strenge, &a.afb);
+            if strenge_text.is_empty() {
+                t.push_str("Übernimm ihre Strenge und Auslegung. Bewertet wird aber nur die Abschrift unten.\n");
+            } else {
+                t.push_str("Übernimm ihre Auslegung. Für die Strenge gilt der Abschnitt „Bewertungsstrenge der Lehrkraft“ oben, er ist neuer. Bewertet wird aber nur die Abschrift unten.\n");
+            }
             for (i, b) in self.beispiele.iter().enumerate() {
                 let mut ab: String = b
                     .abschrift
@@ -444,6 +474,7 @@ mod tests {
                 abschrift: "Beispielantwort XY".into(),
                 elemente: vec![("1a-1".into(), 2.0, Some(4.0), "zu knapp".into())],
             }],
+            strenge: Strenge::default(),
         };
         let p = ModellParameter::aus(&SlotConfig::default_for(SlotKind::Bewerten), None);
         let body = b.body(
@@ -468,6 +499,39 @@ mod tests {
                 && s.contains("zu knapp")
         );
         assert_eq!(body["provider"]["zdr"], true);
+    }
+
+    #[test]
+    fn strenge_im_nutzertext() {
+        let mut ewh = ewh_mit_geheimnissen();
+        ewh.aufgaben[0].afb = vec![crate::ewh::AfbAnteil {
+            afb: Afb::III,
+            be: ewh.aufgaben[0].max_be,
+            zusatz: None,
+        }];
+        let mut b = BewertAnfrage {
+            aufgabe: BewertAufgabe::aus(&ewh.aufgaben[0]),
+            abschrift: "Antwort".into(),
+            stufe: Stufe::Oberstufe,
+            halbe_be: true,
+            vorher: vec![],
+            beispiele: vec![],
+            strenge: Strenge::default(),
+        };
+        assert_eq!(b.aufgabe.afb, vec![Afb::III]);
+        assert!(b.aufgabe.elemente.iter().all(|e| e.afb == Some(Afb::III)));
+        let t = b.nutzertext();
+        assert!(!t.contains("Bewertungsstrenge") && !t.contains("[AFB III]"));
+        b.strenge.afb_iii = -1;
+        let t = b.nutzertext();
+        assert!(t.contains("Bewertungsstrenge der Lehrkraft") && t.contains("[AFB III]"));
+        assert!(t.contains("AFB III: Etwas großzügiger"));
+        // Andere AFB verstellt: Aufgabe nicht betroffen
+        b.strenge = Strenge {
+            afb_i: 2,
+            ..Default::default()
+        };
+        assert!(!b.nutzertext().contains("Bewertungsstrenge"));
     }
 
     #[test]

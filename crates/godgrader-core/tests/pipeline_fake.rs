@@ -170,6 +170,7 @@ fn konfig(zweit: bool, parallel: usize) -> PipelineKonfig {
         vorlagen: Vorlagen::standard(),
         unklar_schwelle: Some(pipeline::UNKLAR_SCHWELLE),
         massstab: true,
+        strenge: Default::default(),
     }
 }
 
