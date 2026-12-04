@@ -10,7 +10,7 @@ use crate::ewh::{Erwartungshorizont, Stufe};
 use crate::paths::AppPaths;
 use crate::{Error, Result};
 
-const SCHEMA_VERSION: i32 = 7;
+const SCHEMA_VERSION: i32 = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -128,6 +128,11 @@ impl Projekt {
         if v < 7 {
             self.conn
                 .execute_batch(crate::namen::SCHEMA_V7)
+                .map_err(db)?;
+        }
+        if v < 8 {
+            self.conn
+                .execute_batch(crate::pruefung::SCHEMA_V8)
                 .map_err(db)?;
         }
         if v < SCHEMA_VERSION {

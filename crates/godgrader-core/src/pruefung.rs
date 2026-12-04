@@ -30,6 +30,16 @@ pub(crate) const SCHEMA_V6: &str = "
 ALTER TABLE bewertungen ADD COLUMN kommentar TEXT NOT NULL DEFAULT '';
 ";
 
+/// Randbemerkung, die die KI vorgeschlagen hat. So lässt sich erkennen, ob
+/// die Lehrkraft die Bemerkung geändert hat (nur dann gilt die Aufgabe als
+/// von ihr bearbeitet). Bestehende KI-Bemerkungen ohne sonstige Änderung
+/// werden als KI-Vorschlag übernommen.
+pub(crate) const SCHEMA_V8: &str = "
+ALTER TABLE bewertungen ADD COLUMN ki_kommentar TEXT NOT NULL DEFAULT '';
+UPDATE bewertungen SET ki_kommentar = kommentar
+ WHERE kommentar != '' AND final_be IS NULL AND bestaetigt = 0 AND ki_be IS NOT NULL;
+";
+
 fn db(e: rusqlite::Error) -> Error {
     Error::Ungueltig(format!("Projektdatenbank: {e}"))
 }
@@ -412,7 +422,8 @@ mod tests {
                     beleg: String::new(),
                     sicherheit: Sicherheit::Hoch,
                     haengt_an_unsicherer_stelle: false,
-                    randbemerkung: String::new(),
+                    // KI-Randbemerkungen zählen nicht als „von der Lehrkraft bearbeitet“
+                    randbemerkung: format!("KI-Randbemerkung {}", i + 1),
                 })
                 .collect(),
             summe_vorschlag: be.iter().sum(),
@@ -441,6 +452,7 @@ mod tests {
             .bewertungen(&k)
             .unwrap()
             .iter()
+            .filter(|b| b.element_id == "1-2")
             .all(|b| b.kommentar.is_empty()));
     }
 
@@ -536,6 +548,88 @@ mod tests {
             p.neu_bewerten_kandidaten(&["2".into()]).unwrap(),
             (vec![], 0)
         );
+    }
+
+    #[test]
+    fn ki_randbemerkung_zaehlt_nicht_als_bearbeitet() {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, k1) = projekt(dir.path());
+        let e = ewh();
+        p.conn()
+            .execute(
+                "INSERT INTO klausuren (id, bezeichnung, reihenfolge) VALUES ('k2', 'x', 1)",
+                [],
+            )
+            .unwrap();
+        for k in ["k1", "k2"] {
+            ki_bewertung(&p, k, [2.0, 1.0]);
+        }
+        // Nur KI-Randbemerkungen: beide Klausuren sind neu bewertbar
+        assert_eq!(p.neu_bewerten_kandidaten(&["1".into()]).unwrap().0.len(), 2);
+        // Lehrkraft ändert die KI-Bemerkung in k1: k1 gilt als bearbeitet
+        p.kommentar_setzen(&k1, &e, "1-1", "eigene Bemerkung")
+            .unwrap();
+        assert_eq!(
+            p.neu_bewerten_kandidaten(&["1".into()]).unwrap(),
+            (vec![("k2".into(), "1".into())], 1)
+        );
+        // Neue KI-Bewertung ersetzt unveränderte KI-Bemerkungen, eigene bleiben
+        let mut b = BewertErgebnis {
+            aufgabe: "1".into(),
+            elemente: (1..=2)
+                .map(|i| ElementBewertung {
+                    element_id: format!("1-{i}"),
+                    max_be: 2.0,
+                    vorschlag_be: 2.0,
+                    begruendung: String::new(),
+                    beleg: String::new(),
+                    sicherheit: Sicherheit::Hoch,
+                    haengt_an_unsicherer_stelle: false,
+                    randbemerkung: format!("neu {i}"),
+                })
+                .collect(),
+            summe_vorschlag: 4.0,
+            hinweis_fuer_lehrkraft: String::new(),
+        };
+        p.bewertung_speichern("k2", &b, false).unwrap();
+        let z = p.bewertungen("k2").unwrap();
+        assert_eq!(
+            (z[0].kommentar.as_str(), z[1].kommentar.as_str()),
+            ("neu 1", "neu 2")
+        );
+        b.elemente[0].randbemerkung = "noch neuer".into();
+        p.bewertung_speichern(&k1, &b, false).unwrap();
+        assert_eq!(p.bewertungen(&k1).unwrap()[0].kommentar, "eigene Bemerkung");
+    }
+
+    #[test]
+    fn migration_v8_uebernimmt_ki_bemerkungen() {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, k) = projekt(dir.path());
+        let e = ewh();
+        ki_bewertung(&p, &k, [2.0, 1.0]);
+        p.be_setzen(&k, &e, "1-2", 2.0, true).unwrap();
+        // Stand vor v8: keine KI-Bemerkung gespeichert
+        p.conn()
+            .execute("UPDATE bewertungen SET ki_kommentar = ''", [])
+            .unwrap();
+        let (_, update) = SCHEMA_V8.split_once(';').unwrap();
+        p.conn().execute_batch(update).unwrap();
+        let z = p.bewertungen(&k).unwrap();
+        let ki: Vec<String> = z
+            .iter()
+            .map(|b| {
+                p.conn()
+                    .query_row(
+                        "SELECT ki_kommentar FROM bewertungen WHERE klausur_id = ?1 AND element_id = ?2",
+                        params![k, b.element_id],
+                        |r| r.get(0),
+                    )
+                    .unwrap()
+            })
+            .collect();
+        // 1-1 unberührt: KI-Bemerkung; 1-2 bestätigt: bleibt als bearbeitet
+        assert_eq!(ki, vec!["KI-Randbemerkung 1".to_string(), String::new()]);
     }
 
     #[test]
