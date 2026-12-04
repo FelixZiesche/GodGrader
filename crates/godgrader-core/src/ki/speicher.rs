@@ -449,14 +449,16 @@ impl Projekt {
                 .map_err(db)?;
             } else {
                 tx.execute(
-                    "INSERT INTO bewertungen (klausur_id, element_id, aufgabe, max_be, ki_be, begruendung, beleg, sicherheit, unsicher, reihenfolge, kommentar)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                    "INSERT INTO bewertungen (klausur_id, element_id, aufgabe, max_be, ki_be, begruendung, beleg, sicherheit, unsicher, reihenfolge, kommentar, ki_kommentar)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)
                      ON CONFLICT(klausur_id, element_id) DO UPDATE SET
                        aufgabe = excluded.aufgabe, max_be = excluded.max_be, ki_be = excluded.ki_be,
                        begruendung = excluded.begruendung, beleg = excluded.beleg,
                        sicherheit = excluded.sicherheit, unsicher = excluded.unsicher,
                        reihenfolge = excluded.reihenfolge, final_be = NULL, bestaetigt = 0,
-                       kommentar = CASE WHEN bewertungen.kommentar = '' THEN excluded.kommentar ELSE bewertungen.kommentar END",
+                       kommentar = CASE WHEN bewertungen.kommentar = '' OR bewertungen.kommentar = bewertungen.ki_kommentar
+                                        THEN excluded.kommentar ELSE bewertungen.kommentar END,
+                       ki_kommentar = excluded.ki_kommentar",
                     params![
                         klausur,
                         e.element_id,
@@ -591,7 +593,7 @@ impl Projekt {
             .conn()
             .prepare(
                 "SELECT k.id,
-                        SUM(CASE WHEN b.final_be IS NOT NULL OR b.bestaetigt = 1 OR b.kommentar != '' THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN b.final_be IS NOT NULL OR b.bestaetigt = 1 OR b.kommentar != b.ki_kommentar THEN 1 ELSE 0 END),
                         SUM(CASE WHEN b.bestaetigt = 1 THEN 1 ELSE 0 END),
                         COUNT(b.element_id)
                  FROM klausuren k LEFT JOIN bewertungen b ON b.klausur_id = k.id
@@ -639,7 +641,7 @@ impl Projekt {
             .conn()
             .prepare(
                 "SELECT k.id, b.aufgabe,
-                        SUM(CASE WHEN b.final_be IS NOT NULL OR b.bestaetigt = 1 OR b.kommentar != '' THEN 1 ELSE 0 END)
+                        SUM(CASE WHEN b.final_be IS NOT NULL OR b.bestaetigt = 1 OR b.kommentar != b.ki_kommentar THEN 1 ELSE 0 END)
                  FROM klausuren k JOIN bewertungen b ON b.klausur_id = k.id
                  WHERE k.status != 'freigegeben'
                  GROUP BY k.id, b.aufgabe ORDER BY k.reihenfolge, k.erstellt",
