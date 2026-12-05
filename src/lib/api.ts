@@ -5,7 +5,7 @@ import type {
   ImportAuftrag, KlausurInfo, PdfInfo, Schwaerzung,
   ExportBericht, ExportOptionen, FeedbackEintrag, FeedbackErgebnis, StatistikAntwort,
   NamenDaten, NamenErgebnis, NamenLauf, NamenOptionen, Schueler,
-  Afb, Aufruf, Element, Notenvorschau, StrengeNeu, PromptArt, ProtokollEintrag, PruefDaten, PromptVorlage, Schaetzung, Uebersicht,
+  Afb, Aufruf, Element, Notenvorschau, PruefFortschritt, StrengeNeu, PromptArt, ProtokollEintrag, PruefDaten, PromptVorlage, Schaetzung, Uebersicht,
 } from './types'
 
 /** Fehler aus Rust kommen als deutscher Text. */
@@ -100,6 +100,7 @@ export const api = {
 
   pruefdaten: (projectId: string, klausurId: string) => invoke<PruefDaten>('pruefdaten', { projectId, klausurId }),
   notenvorschau: (projectId: string) => invoke<Notenvorschau>('notenvorschau', { projectId }),
+  pruefFortschritt: (projectId: string) => invoke<PruefFortschritt>('pruef_fortschritt', { projectId }),
   beSetzen: (projectId: string, klausurId: string, elementId: string, be: number, bestaetigt: boolean) =>
     invoke<PruefDaten>('be_setzen', { projectId, klausurId, elementId, be, bestaetigt }),
   kommentarSetzen: (projectId: string, klausurId: string, elementId: string, text: string) =>

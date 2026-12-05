@@ -6,7 +6,7 @@
   import { beLesen, stuecke } from '../lib/markierung'
   import { entziffern, unklareStellen, type UnklareStelle } from '../lib/entziffern'
   import { mdZuHtml } from '../lib/markdown'
-  import type { BewertungZeile, Element, Erwartungshorizont, KlausurInfo, Notenvorschau, ProjektMeta, ProtokollEintrag, PruefDaten } from '../lib/types'
+  import type { BewertungZeile, Element, Erwartungshorizont, KlausurInfo, PruefFortschritt, Notenvorschau, ProjektMeta, ProtokollEintrag, PruefDaten } from '../lib/types'
 
   type Eintrag = { nr: string; el: Element; b: BewertungZeile | undefined }
 
@@ -41,6 +41,8 @@
   let vorschau = $state<Notenvorschau | null>(null)
   let zeigeNoten = $state(false)
   let hover = $state<string | null>(null)
+  // Korrekturfortschritt über alle Klausuren
+  let fortschritt = $state<PruefFortschritt | null>(null)
   // Aufgabenweise korrigieren: '' = ganze Klausur, sonst Aufgabennummer
   let aufgabeFest = $state('')
 
@@ -126,12 +128,48 @@
   let vorschauTimer: ReturnType<typeof setTimeout> | undefined
   async function vorschauLaden() {
     if (!projekt) return
+    void fortschrittLaden()
     try {
       vorschau = await api.notenvorschau(projekt.id)
     } catch {
       vorschau = null
     }
   }
+  async function fortschrittLaden() {
+    if (!projekt) return
+    try {
+      fortschritt = await api.pruefFortschritt(projekt.id)
+    } catch {
+      fortschritt = null
+    }
+  }
+  const prozentVon = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : 0)
+  /** Oberer Balken: aktuelle Aufgabe über alle Klausuren bzw. die aktuelle Klausur. */
+  const balkenOben = $derived.by(() => {
+    if (aufgabeFest) {
+      const a = fortschritt?.je_aufgabe.find((x) => x.nr === aufgabeFest)
+      if (!a || !fortschritt) return null
+      const n = fortschritt.klausuren
+      return {
+        label: `Aufgabe ${aufgabeFest}`,
+        text: `${a.erledigt} von ${n} ${n === 1 ? 'Klausur' : 'Klausuren'} fertig`,
+        titel: `Aufgabe ${aufgabeFest} ist bei ${a.erledigt} von ${n} Klausuren vollständig bestätigt${a.angefangen ? `, bei ${a.angefangen} angefangen` : ''}.`,
+        wert: a.erledigt,
+        max: n,
+        teil: a.angefangen,
+      }
+    }
+    if (!ki) return null
+    return {
+      label: 'Diese Klausur',
+      text: `${ki.bestaetigt} von ${ki.elemente} Elementen bestätigt`,
+      titel: 'Bestätigte Bewertungselemente in der gewählten Klausur.',
+      wert: ki.bestaetigt,
+      max: ki.elemente,
+      teil: 0,
+    }
+  })
+
   // Nach jeder Änderung (neue Prüfdaten) kurz danach neu berechnen
   $effect(() => {
     if (!daten) return
@@ -531,7 +569,31 @@
           <strong>{be(ki.summe)} / {be(ki.gesamt)} BE</strong>
           <span>{ki.prozent.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %</span>
           <strong>{ewh.stufe === 'oberstufe' ? `${ki.punkte ?? '–'} NP` : `Note ${ki.note ?? '–'}`}</strong>
-          <span class="hinweis">{ki.bestaetigt} von {ki.elemente} bestätigt</span>
+          {#if !balkenOben}<span class="hinweis">{ki.bestaetigt} von {ki.elemente} bestätigt</span>{/if}
+        </div>
+      {/if}
+      {#if fortschritt && fortschritt.gesamt > 0}
+        <div class="fortschritt" aria-label="Korrekturfortschritt">
+          {#if balkenOben}
+            <div class="fbalken" title={balkenOben.titel}>
+              <span class="flabel">{balkenOben.label}</span>
+              <div class="fspur" role="progressbar" aria-valuemin="0" aria-valuemax={balkenOben.max} aria-valuenow={balkenOben.wert} aria-label={balkenOben.label}>
+                <div class="fteil" style="width: {prozentVon(balkenOben.wert + balkenOben.teil, balkenOben.max)}%"></div>
+                <div class="ffuell" class:fertig={balkenOben.wert >= balkenOben.max} style="width: {prozentVon(balkenOben.wert, balkenOben.max)}%"></div>
+              </div>
+              <span class="fwert">{balkenOben.text} · <strong>{prozentVon(balkenOben.wert, balkenOben.max)} %</strong>{#if balkenOben.max > 0 && balkenOben.wert >= balkenOben.max} ✓{/if}</span>
+            </div>
+          {/if}
+          <div
+            class="fbalken"
+            title="Aufgaben, die bei allen Klausuren vollständig bestätigt sind ({fortschritt.klausuren} Klausuren × {fortschritt.je_aufgabe.length} Aufgaben). Bestätigte Elemente: {fortschritt.elemente_bestaetigt} von {fortschritt.elemente_gesamt}. Freigegeben: {fortschritt.freigegeben} von {fortschritt.klausuren} Klausuren."
+          >
+            <span class="flabel">Gesamt</span>
+            <div class="fspur" role="progressbar" aria-valuemin="0" aria-valuemax={fortschritt.gesamt} aria-valuenow={fortschritt.erledigt} aria-label="Gesamt">
+              <div class="ffuell" class:fertig={fortschritt.erledigt >= fortschritt.gesamt} style="width: {prozentVon(fortschritt.erledigt, fortschritt.gesamt)}%"></div>
+            </div>
+            <span class="fwert">{fortschritt.erledigt} von {fortschritt.gesamt} Aufgaben erledigt · <strong>{prozentVon(fortschritt.erledigt, fortschritt.gesamt)} %</strong>{#if fortschritt.freigegeben}{" · "}{fortschritt.freigegeben} von {fortschritt.klausuren} freigegeben{/if}</span>
+          </div>
         </div>
       {/if}
       <div class="zeile">
@@ -885,6 +947,16 @@
   .status.freigegeben { background: var(--schwarz); color: var(--weiss); }
   .ergebnis { display: flex; gap: 14px; align-items: baseline; font-size: 15px; }
   .filter { gap: 6px; }
+  .fortschritt { flex-basis: 100%; display: flex; gap: 10px 28px; flex-wrap: wrap; font-size: 13px; }
+  .fbalken { flex: 1 1 340px; display: grid; grid-template-columns: 96px minmax(120px, 1fr) auto; align-items: center; gap: 10px; }
+  .flabel { font-weight: 600; white-space: nowrap; }
+  .fspur { position: relative; height: 10px; background: var(--grau-2); border-radius: 5px; overflow: hidden; }
+  .ffuell, .fteil { position: absolute; inset: 0 auto 0 0; border-radius: 5px; transition: width 0.3s ease; }
+  .ffuell { background: var(--schwarz); }
+  .fteil { background: var(--grau-3); }
+  .ffuell.fertig { background: var(--akzent); }
+  .fwert { white-space: nowrap; color: var(--grau-4); }
+  .fwert strong { color: var(--schwarz); }
   .meldung { margin-bottom: 8px; }
   .zwischen { justify-content: space-between; }
   .spalten { flex: 1; min-height: 0; display: grid; gap: 14px; }

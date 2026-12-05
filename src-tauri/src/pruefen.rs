@@ -41,6 +41,16 @@ pub fn notenvorschau(
     godgrader_core::export::statistik::vorschau(&p, &ewh)
 }
 
+/// Korrekturfortschritt je Aufgabe und gesamt über alle Klausuren.
+#[tauri::command]
+pub fn pruef_fortschritt(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<godgrader_core::pruefung::Fortschritt> {
+    let (p, ewh) = mit_ewh(&state, &project_id)?;
+    p.fortschritt(&ewh)
+}
+
 #[tauri::command]
 pub fn be_setzen(
     state: State<'_, AppState>,

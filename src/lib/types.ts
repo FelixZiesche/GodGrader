@@ -412,6 +412,17 @@ export interface Notenvorschau {
   je_aufgabe: Quote[]
 }
 
+export interface AufgabeFortschritt { nr: string; erledigt: number; angefangen: number }
+export interface PruefFortschritt {
+  klausuren: number
+  freigegeben: number
+  je_aufgabe: AufgabeFortschritt[]
+  erledigt: number
+  gesamt: number
+  elemente_bestaetigt: number
+  elemente_gesamt: number
+}
+
 export interface StatistikAntwort { zeilen: KlausurZeile[]; statistik: Statistik; label: string; aufgaben: string[] }
 
 export interface FeedbackZeile { klausur_id: string; text: string; ki_text: string; aktualisiert: string }

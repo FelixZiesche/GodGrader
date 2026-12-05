@@ -70,6 +70,30 @@ pub struct PruefDaten {
     pub ergebnis: Ergebnis,
 }
 
+/// Korrekturfortschritt über alle Klausuren (für die Fortschrittsbalken der Prüfansicht).
+/// Eine Aufgabe gilt bei einer Klausur als erledigt, wenn alle ihre Elemente bestätigt sind.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Fortschritt {
+    pub klausuren: usize,
+    pub freigegeben: usize,
+    pub je_aufgabe: Vec<AufgabeFortschritt>,
+    /// Erledigte Paare Aufgabe × Klausur.
+    pub erledigt: usize,
+    /// Alle Paare Aufgabe × Klausur.
+    pub gesamt: usize,
+    pub elemente_bestaetigt: usize,
+    pub elemente_gesamt: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct AufgabeFortschritt {
+    pub nr: String,
+    /// Klausuren, bei denen diese Aufgabe fertig bestätigt ist.
+    pub erledigt: usize,
+    /// Klausuren, bei denen diese Aufgabe schon angefangen (mind. ein Element bestätigt) ist.
+    pub angefangen: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ProtokollEintrag {
     pub element_id: String,
@@ -309,6 +333,45 @@ impl Projekt {
             .collect())
     }
 
+    /// Fortschritt je Aufgabe und gesamt über alle Klausuren.
+    pub fn fortschritt(&self, ewh: &Erwartungshorizont) -> Result<Fortschritt> {
+        let mut f = Fortschritt {
+            je_aufgabe: ewh
+                .aufgaben
+                .iter()
+                .map(|a| AufgabeFortschritt {
+                    nr: a.nr.clone(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        for k in self.klausuren()? {
+            f.klausuren += 1;
+            if k.status == KlausurStatus::Freigegeben {
+                f.freigegeben += 1;
+            }
+            let bew = self.bewertungen(&k.id)?;
+            let ok = |id: &str| {
+                bew.iter()
+                    .any(|b| b.element_id == id && b.bestaetigt && b.final_be.is_some())
+            };
+            for (a, z) in ewh.aufgaben.iter().zip(f.je_aufgabe.iter_mut()) {
+                let n = a.elemente.iter().filter(|e| ok(&e.id)).count();
+                f.elemente_bestaetigt += n;
+                f.elemente_gesamt += a.elemente.len();
+                f.gesamt += 1;
+                if n == a.elemente.len() {
+                    z.erledigt += 1;
+                    f.erledigt += 1;
+                } else if n > 0 {
+                    z.angefangen += 1;
+                }
+            }
+        }
+        Ok(f)
+    }
+
     /// Freigabe: nur, wenn jedes Element bestätigt ist.
     pub fn freigeben(&self, kid: &str, ewh: &Erwartungshorizont) -> Result<()> {
         self.nicht_freigegeben(kid)?;
@@ -430,6 +493,50 @@ mod tests {
             hinweis_fuer_lehrkraft: String::new(),
         };
         p.bewertung_speichern(kid, &b, false).unwrap();
+    }
+
+    #[test]
+    fn fortschritt_je_aufgabe_und_gesamt() {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, k1) = projekt(dir.path());
+        p.conn()
+            .execute(
+                "INSERT INTO klausuren (id, bezeichnung) VALUES ('k2', 'Stiller Fuchs')",
+                [],
+            )
+            .unwrap();
+        let mut e = ewh();
+        let mut a2 = e.aufgaben[0].clone();
+        a2.nr = "2".into();
+        a2.elemente.truncate(1);
+        a2.elemente[0].id = "2-1".into();
+        e.aufgaben.push(a2);
+        ki_bewertung(&p, &k1, [1.0, 2.0]);
+        ki_bewertung(&p, "k2", [0.0, 1.0]);
+
+        let f = p.fortschritt(&e).unwrap();
+        assert_eq!((f.klausuren, f.erledigt, f.gesamt), (2, 0, 4));
+        assert_eq!((f.elemente_bestaetigt, f.elemente_gesamt), (0, 6));
+
+        // k1: Aufgabe 1 ganz, k2: Aufgabe 1 halb, Aufgabe 2 ganz
+        p.be_setzen(&k1, &e, "1-1", 1.0, true).unwrap();
+        p.be_setzen(&k1, &e, "1-2", 2.0, true).unwrap();
+        p.be_setzen("k2", &e, "1-1", 0.0, true).unwrap();
+        p.be_setzen("k2", &e, "2-1", 1.0, true).unwrap();
+        // nur geändert, nicht bestätigt: zählt nicht
+        p.be_setzen(&k1, &e, "2-1", 1.0, false).unwrap();
+
+        let f = p.fortschritt(&e).unwrap();
+        assert_eq!((f.erledigt, f.gesamt), (2, 4));
+        assert_eq!(f.elemente_bestaetigt, 4);
+        assert_eq!(
+            (f.je_aufgabe[0].erledigt, f.je_aufgabe[0].angefangen),
+            (1, 1)
+        );
+        assert_eq!(
+            (f.je_aufgabe[1].erledigt, f.je_aufgabe[1].angefangen),
+            (1, 0)
+        );
     }
 
     #[test]
