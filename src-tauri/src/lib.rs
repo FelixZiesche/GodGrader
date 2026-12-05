@@ -32,6 +32,7 @@ pub fn run() {
             export::auswertung_oeffnen,
             pruefen::pruefdaten,
             pruefen::notenvorschau,
+            pruefen::pruef_fortschritt,
             pruefen::be_setzen,
             pruefen::kommentar_setzen,
             pruefen::bestaetigung_aufheben,
