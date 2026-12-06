@@ -222,6 +222,9 @@ geändert haben. Liegt der Anteil schlechter Noten über Ihrer Warnschwelle, ers
      Schalten Sie **„Im Korrekturbogen zeigen, was erwartet war“** aus, wenn noch jemand nachschreibt: Dann fehlt die
      Spalte „So wäre es richtig“.
    - **Alle Korrekturbögen in einer Datei** zum Drucken
+   - **Ausführliche Auswertung je Schüler (PDF)**: je Schüler eine PDF-Datei im Ordner „Auswertungen_PDF“ mit dem
+     eigenen Text zu jeder Aufgabe (aus der Abschrift) und der vollständigen Bewertung, ohne Kürzung und ohne
+     Seitenbegrenzung. Zum digitalen Verteilen. GodGrader erzeugt die PDFs selbst, Word wird dafür nicht gebraucht.
    - **Rückmeldung** je Klausur (Word)
    - **Statistik** (Word)
 3. Klicken Sie auf **Ordner wählen …** und dann auf **Exportieren**. Mit **Ordner öffnen** sehen Sie die Dateien.
