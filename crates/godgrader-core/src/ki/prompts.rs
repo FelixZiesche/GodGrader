@@ -13,14 +13,16 @@ pub enum PromptArt {
     Bewerten,
     Feedback,
     EwhHilfe,
+    EwhImport,
 }
 
 impl PromptArt {
-    pub const ALLE: [PromptArt; 4] = [
+    pub const ALLE: [PromptArt; 5] = [
         PromptArt::Abschreiben,
         PromptArt::Bewerten,
         PromptArt::Feedback,
         PromptArt::EwhHilfe,
+        PromptArt::EwhImport,
     ];
 
     pub fn datei(self) -> &'static str {
@@ -29,6 +31,7 @@ impl PromptArt {
             PromptArt::Bewerten => "bewerten.md",
             PromptArt::Feedback => "feedback.md",
             PromptArt::EwhHilfe => "ewh_hilfe.md",
+            PromptArt::EwhImport => "ewh_import.md",
         }
     }
 
@@ -38,6 +41,7 @@ impl PromptArt {
             PromptArt::Bewerten => "Bewerten und Zweitmeinung",
             PromptArt::Feedback => "Feedback",
             PromptArt::EwhHilfe => "KI-Hilfe beim Import",
+            PromptArt::EwhImport => "Erwartungshorizont mit KI erkennen",
         }
     }
 
@@ -48,6 +52,7 @@ impl PromptArt {
             PromptArt::Bewerten => &["{STUFE}", "{BE_MODUS}"],
             PromptArt::Feedback => &["{ANREDE}"],
             PromptArt::EwhHilfe => &["{BE_MODUS}"],
+            PromptArt::EwhImport => &["{BE_MODUS}"],
         }
     }
 
@@ -57,6 +62,7 @@ impl PromptArt {
             PromptArt::Bewerten => include_str!("../../prompts/bewerten.md"),
             PromptArt::Feedback => include_str!("../../prompts/feedback.md"),
             PromptArt::EwhHilfe => include_str!("../../prompts/ewh_hilfe.md"),
+            PromptArt::EwhImport => include_str!("../../prompts/ewh_import.md"),
         }
     }
 }

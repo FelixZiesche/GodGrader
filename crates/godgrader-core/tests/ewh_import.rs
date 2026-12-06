@@ -89,3 +89,32 @@ fn pdf_11_1_original() {
     assert_eq!(anzahl, 31);
     assert!(validate(&e, false).is_empty(), "{:?}", validate(&e, false));
 }
+
+#[test]
+fn fremdformat_aufgabe_wort() {
+    let e = ewh::import_file(&sample("fremd_aufgabe_wort.docx")).unwrap();
+    assert_eq!(e.aufgabennummern(), ["1", "2"]);
+    assert_eq!(e.aufgaben[0].max_be, 3.0);
+    assert_eq!(e.aufgaben[1].max_be, 4.0);
+    assert_eq!(e.aufgaben[0].elemente.len(), 3, "{:#?}", e.aufgaben[0]);
+    assert_eq!(e.aufgaben[1].elemente.len(), 2, "{:#?}", e.aufgaben[1]);
+    summen_stimmen(&e);
+    assert_eq!(e.stufe, Stufe::Sek1);
+    assert!(e.stufe_erkannt);
+    assert!(!ewh::parse::unsicher(&e), "{:?}", e.import_hinweise);
+    assert!(
+        !e.aufgaben[0].text.starts_with("Aufgabe"),
+        "{}",
+        e.aufgaben[0].text
+    );
+}
+
+#[test]
+fn fremdformat_word_nummerierung() {
+    let e = ewh::import_file(&sample("fremd_autonummer.docx")).unwrap();
+    assert_eq!(e.aufgabennummern(), ["1", "2"]);
+    assert_eq!(e.gesamt_be(), 6.0);
+    summen_stimmen(&e);
+    assert_eq!(e.stufe, Stufe::Oberstufe);
+    assert!(!ewh::parse::unsicher(&e), "{:?}", e.import_hinweise);
+}

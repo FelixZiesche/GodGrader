@@ -166,24 +166,36 @@ pub fn get_ewh(
     Projekt::open(&state.paths, &project_id)?.ewh()
 }
 
+/// Ergebnis des regelbasierten Imports.
+#[derive(Serialize)]
+pub struct EwhImport {
+    pub ewh: Erwartungshorizont,
+    /// Regeln haben nichts oder nur Unsicheres gefunden → KI-Erkennung anbieten.
+    pub unsicher: bool,
+}
+
 #[tauri::command]
 pub async fn import_ewh(
     state: State<'_, AppState>,
     project_id: String,
     path: String,
-) -> Result<Erwartungshorizont> {
+) -> Result<EwhImport> {
     let p = std::path::PathBuf::from(&path);
     let mut e = tauri::async_runtime::spawn_blocking(move || ewh::import_file(&p))
         .await
         .map_err(|e| Error::Ungueltig(e.to_string()))??;
     let projekt = Projekt::open(&state.paths, &project_id)?;
-    // Stufe aus dem Projekt übernehmen, falls der Kopf nichts verrät
     let meta = projekt.meta()?;
+    // Stufe aus dem Projekt übernehmen, falls das Dokument nichts verrät
+    if !e.stufe_erkannt {
+        e.stufe = meta.stufe;
+    }
     if e.kopf.lerngruppe.is_none() && !meta.lerngruppe.is_empty() {
         e.kopf.lerngruppe = Some(meta.lerngruppe.clone());
     }
+    let unsicher = ewh::parse::unsicher(&e);
     projekt.save_ewh(&e)?;
-    Ok(e)
+    Ok(EwhImport { ewh: e, unsicher })
 }
 
 #[tauri::command]

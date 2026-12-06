@@ -384,6 +384,7 @@ fn lines_to_paras(lines: &[Line], margin: f32, page_center: f32) -> Vec<Para> {
                     bullet,
                     centered,
                     at_margin,
+                    numbered: false,
                 },
                 l.y,
                 1,

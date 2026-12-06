@@ -258,7 +258,7 @@ export interface LaufErgebnis {
 export interface PipelineMeldung { projekt_id: string; ereignis: Ereignis }
 export interface PipelineEnde { projekt_id: string; ergebnis: LaufErgebnis | null; fehler: string | null }
 
-export type PromptArt = 'abschreiben' | 'bewerten' | 'feedback' | 'ewh_hilfe'
+export type PromptArt = 'abschreiben' | 'bewerten' | 'feedback' | 'ewh_hilfe' | 'ewh_import'
 
 export interface PromptVorlage {
   art: PromptArt
