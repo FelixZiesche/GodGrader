@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import type {
   AppInfo, AppSettings, Erwartungshorizont, KeyInfo, KeyStatus, ModelCache, Notenschluessel,
-  ProjektMeta, SlotCheck, SlotKind, Stufe, Warnung,
+  AlleFreigabe, ProjektMeta, SlotCheck, SlotKind, Stufe, Warnung,
   ImportAuftrag, KlausurInfo, PdfInfo, Schwaerzung,
   ExportBericht, ExportOptionen, FeedbackEintrag, FeedbackErgebnis, StatistikAntwort,
   NamenDaten, NamenErgebnis, NamenLauf, NamenOptionen, Schueler,
@@ -108,6 +108,7 @@ export const api = {
   bestaetigungAufheben: (projectId: string, klausurId: string, elementId: string) =>
     invoke<PruefDaten>('bestaetigung_aufheben', { projectId, klausurId, elementId }),
   freigeben: (projectId: string, klausurId: string) => invoke<PruefDaten>('freigeben', { projectId, klausurId }),
+  alleFreigeben: (projectId: string) => invoke<AlleFreigabe>('alle_freigeben', { projectId }),
   freigabeZuruecknehmen: (projectId: string, klausurId: string) =>
     invoke<PruefDaten>('freigabe_zuruecknehmen', { projectId, klausurId }),
   abschriftSpeichern: (projectId: string, klausurId: string, aufgabe: string, text: string) =>

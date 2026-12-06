@@ -72,6 +72,15 @@ pub struct PruefDaten {
 
 /// Korrekturfortschritt über alle Klausuren (für die Fortschrittsbalken der Prüfansicht).
 /// Eine Aufgabe gilt bei einer Klausur als erledigt, wenn alle ihre Elemente bestätigt sind.
+/// Ergebnis von „Alle freigeben“.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct AlleFreigabe {
+    pub freigegeben: usize,
+    pub schon_freigegeben: usize,
+    /// Bezeichnungen der Klausuren mit noch unbestätigten Elementen.
+    pub offen: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Fortschritt {
     pub klausuren: usize,
@@ -385,6 +394,23 @@ impl Projekt {
         self.klausur_status_setzen(kid, KlausurStatus::Freigegeben)
     }
 
+    /// „Alle freigeben“: gibt jede vollständig bestätigte Klausur frei.
+    /// Klausuren mit offenen Elementen bleiben, wie sie sind.
+    pub fn alle_freigeben(&self, ewh: &Erwartungshorizont) -> Result<AlleFreigabe> {
+        let mut r = AlleFreigabe::default();
+        for k in self.klausuren()? {
+            if k.status == KlausurStatus::Freigegeben {
+                r.schon_freigegeben += 1;
+            } else if self.unbestaetigt(&k.id, ewh)?.is_empty() {
+                self.klausur_status_setzen(&k.id, KlausurStatus::Freigegeben)?;
+                r.freigegeben += 1;
+            } else {
+                r.offen.push(k.bezeichnung);
+            }
+        }
+        Ok(r)
+    }
+
     pub fn freigabe_zuruecknehmen(&self, kid: &str) -> Result<()> {
         if self.klausur_status(kid)? == KlausurStatus::Freigegeben {
             self.klausur_status_setzen(kid, KlausurStatus::InPruefung)?;
@@ -655,6 +681,29 @@ mod tests {
             p.neu_bewerten_kandidaten(&["2".into()]).unwrap(),
             (vec![], 0)
         );
+    }
+
+    #[test]
+    fn alle_freigeben_nur_vollstaendig_bestaetigte() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = crate::export::testdaten::projekt(dir.path());
+        let e = crate::export::testdaten::ewh();
+        // k1, k2 sind schon freigegeben; k3 hat offene Elemente
+        p.conn()
+            .execute(
+                "INSERT INTO klausuren (id, bezeichnung) VALUES ('k4', 'Fertiger Fuchs')",
+                [],
+            )
+            .unwrap();
+        for eid in ["1-1", "1-2", "2-1", "2-2"] {
+            p.be_setzen("k4", &e, eid, 1.0, true).unwrap();
+        }
+        let r = p.alle_freigeben(&e).unwrap();
+        assert_eq!(r.freigegeben, 1);
+        assert_eq!(r.schon_freigegeben, 2);
+        assert_eq!(r.offen, vec!["Stiller Uhu".to_string()]);
+        assert_eq!(p.klausur_status("k4").unwrap(), KlausurStatus::Freigegeben);
+        assert_ne!(p.klausur_status("k3").unwrap(), KlausurStatus::Freigegeben);
     }
 
     #[test]

@@ -481,6 +481,30 @@
     }
   }
 
+  let alleLaeuft = $state(false)
+  async function alleFreigeben() {
+    if (!projekt) return
+    fehler = null
+    alleLaeuft = true
+    try {
+      const r = await api.alleFreigeben(projekt.id)
+      klausuren = await api.klausuren(projekt.id)
+      if (kid) uebernehmen(await api.pruefdaten(projekt.id, kid))
+      void fortschrittLaden()
+      const teile = [r.freigegeben === 1 ? '1 Klausur freigegeben.' : `${r.freigegeben} Klausuren freigegeben.`]
+      if (r.offen.length)
+        teile.push(
+          `Noch nicht vollständig bestätigt und deshalb nicht freigegeben: ${r.offen.join(', ')}.`,
+        )
+      else teile.push('Alle Klausuren sind jetzt freigegeben und erscheinen in den Exporten.')
+      meldung = teile.join(' ')
+    } catch (e) {
+      fehler = fehlertext(e)
+    } finally {
+      alleLaeuft = false
+    }
+  }
+
   async function zuruecknehmen() {
     if (!projekt || !kid) return
     uebernehmen(await api.freigabeZuruecknehmen(projekt.id, kid))
@@ -614,6 +638,11 @@
         {:else}
           <button class="primaer" onclick={freigeben} disabled={!ki || ki.bestaetigt < ki.elemente} title={ki && ki.bestaetigt < ki.elemente ? 'Erst alle Elemente bestätigen' : ''}>Freigeben</button>
         {/if}
+        <button
+          onclick={alleFreigeben}
+          disabled={alleLaeuft || (fortschritt != null && fortschritt.freigegeben >= fortschritt.klausuren)}
+          title="Gibt alle Klausuren frei, bei denen alle Elemente bestätigt sind. Klausuren mit offenen Elementen bleiben, wie sie sind."
+        >{alleLaeuft ? 'Gibt frei …' : 'Alle freigeben'}</button>
       </div>
     </header>
 

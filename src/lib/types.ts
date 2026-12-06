@@ -199,6 +199,8 @@ export interface ImportAuftrag { bezeichnung: string; pdf: string; seiten: numbe
 
 export interface Fortschritt { fertig: number; gesamt: number; text: string }
 
+export interface AlleFreigabe { freigegeben: number; schon_freigegeben: number; offen: string[] }
+
 export interface PdfInfo { seiten: number; name: string }
 
 // ---------- KI-Verarbeitung ----------

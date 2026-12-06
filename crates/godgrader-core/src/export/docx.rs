@@ -183,10 +183,51 @@ pub struct Tabelle {
     pub eng: bool,
 }
 
+/// Ein Baustein des Dokuments. Die Bausteine werden erst beim Speichern zu
+/// XML, damit der Korrekturbogen vorher in feste Seiten aufgeteilt werden kann.
+#[derive(Debug, Clone)]
+pub enum Block {
+    Absatz {
+        runs: Vec<Run>,
+        ausrichtung: Ausrichtung,
+        vor: u32,
+        /// `None` = Standard (3 pt).
+        nach: Option<u32>,
+        /// Mit dem nächsten Baustein auf derselben Seite halten.
+        mit_naechstem: bool,
+    },
+    Tabelle(Tabelle),
+    /// Seitenumbruch als Zeilenumbruch (für Sammeldateien).
+    Seitenumbruch,
+    /// Leerer, 2 pt hoher Absatz, der eine neue Seite beginnt.
+    Seitenanfang,
+}
+
+/// Standardabstand nach Absätzen (docDefaults).
+pub const NACH_STANDARD: u32 = 60;
+/// Höhe des Leerabsatzes nach Tabellen und des Seitenanfangs im festen Zeilenabstand.
+pub const MINI_ABSATZ: u32 = 40;
+
+/// Feste Zeilenhöhe in Twips für eine Schriftgröße in Halbpunkten (1,3-fach).
+pub fn zeilenhoehe(halbpunkte: u32) -> u32 {
+    halbpunkte * 13
+}
+
+/// Größte Schrift in Halbpunkten (Standard 11 pt).
+pub fn groesste(runs: &[Run]) -> u32 {
+    runs.iter()
+        .filter(|r| !r.text.is_empty())
+        .map(|r| r.groesse.unwrap_or(22))
+        .max()
+        .unwrap_or(22)
+}
+
 /// Ein Word-Dokument im Aufbau.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Doc {
-    body: String,
+    pub bloecke: Vec<Block>,
+    /// Fester Zeilenabstand überall (für die feste Seitenaufteilung).
+    pub exakt: bool,
 }
 
 impl Doc {
@@ -201,22 +242,24 @@ impl Doc {
         abstand_vor: u32,
         abstand_nach: Option<u32>,
     ) {
-        let nach = abstand_nach
-            .map(|n| format!(" w:after=\"{n}\""))
-            .unwrap_or_default();
-        self.body.push_str(&format!(
-            "<w:p><w:pPr><w:spacing w:before=\"{abstand_vor}\"{nach}/>{}</w:pPr>{}</w:p>",
-            ausrichtung.xml(),
-            runs.iter().map(Run::xml).collect::<String>()
-        ));
+        self.bloecke.push(Block::Absatz {
+            runs: runs.to_vec(),
+            ausrichtung,
+            vor: abstand_vor,
+            nach: abstand_nach,
+            mit_naechstem: false,
+        });
     }
 
     /// Absatz, der mit dem folgenden auf derselben Seite bleibt.
     pub fn absatz_mit_naechstem(&mut self, runs: &[Run]) {
-        self.body.push_str(&format!(
-            "<w:p><w:pPr><w:keepNext/><w:spacing w:before=\"0\" w:after=\"60\"/></w:pPr>{}</w:p>",
-            runs.iter().map(Run::xml).collect::<String>()
-        ));
+        self.bloecke.push(Block::Absatz {
+            runs: runs.to_vec(),
+            ausrichtung: Ausrichtung::Links,
+            vor: 0,
+            nach: Some(60),
+            mit_naechstem: true,
+        });
     }
 
     pub fn absatz(&mut self, runs: &[Run]) {
@@ -244,22 +287,91 @@ impl Doc {
 
     /// Überschrift: 11 pt fett mit Abstand davor.
     pub fn ueberschrift(&mut self, s: &str) {
-        self.body.push_str(&format!(
-            "<w:p><w:pPr><w:keepNext/><w:spacing w:before=\"200\" w:after=\"80\"/></w:pPr>{}</w:p>",
-            Run::f(s).xml()
-        ));
+        self.bloecke.push(Block::Absatz {
+            runs: vec![Run::f(s)],
+            ausrichtung: Ausrichtung::Links,
+            vor: 200,
+            nach: Some(80),
+            mit_naechstem: true,
+        });
     }
 
     pub fn leer(&mut self) {
-        self.body.push_str("<w:p/>");
+        self.absatz(&[]);
     }
 
     pub fn seitenumbruch(&mut self) {
-        self.body
-            .push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>");
+        self.bloecke.push(Block::Seitenumbruch);
+    }
+
+    pub fn seitenanfang(&mut self) {
+        self.bloecke.push(Block::Seitenanfang);
     }
 
     pub fn tabelle(&mut self, t: &Tabelle) {
+        self.bloecke.push(Block::Tabelle(t.clone()));
+    }
+
+    /// Fügt ein weiteres Dokument an (für Sammeldateien).
+    pub fn anhaengen(&mut self, other: Doc) {
+        self.exakt |= other.exakt;
+        self.bloecke.extend(other.bloecke);
+    }
+
+    fn zeile_xml(&self, runs: &[Run]) -> String {
+        if self.exakt {
+            format!(
+                " w:line=\"{}\" w:lineRule=\"exact\"",
+                zeilenhoehe(groesste(runs))
+            )
+        } else {
+            String::new()
+        }
+    }
+
+    fn mini_absatz(&self, seite: bool) -> String {
+        let umbruch = if seite { "<w:pageBreakBefore/>" } else { "" };
+        let zeile = if self.exakt || seite {
+            format!(" w:line=\"{MINI_ABSATZ}\" w:lineRule=\"exact\"")
+        } else {
+            String::new()
+        };
+        format!(
+            "<w:p><w:pPr>{umbruch}<w:spacing w:before=\"0\" w:after=\"0\"{zeile}/></w:pPr><w:r><w:rPr><w:sz w:val=\"4\"/><w:szCs w:val=\"4\"/></w:rPr><w:t xml:space=\"preserve\"></w:t></w:r></w:p>"
+        )
+    }
+
+    fn body(&self) -> String {
+        let mut o = String::new();
+        for b in &self.bloecke {
+            match b {
+                Block::Absatz {
+                    runs,
+                    ausrichtung,
+                    vor,
+                    nach,
+                    mit_naechstem,
+                } => {
+                    let nach = nach
+                        .map(|n| format!(" w:after=\"{n}\""))
+                        .unwrap_or_default();
+                    o.push_str(&format!(
+                        "<w:p><w:pPr>{}<w:spacing w:before=\"{vor}\"{nach}{}/>{}</w:pPr>{}</w:p>",
+                        if *mit_naechstem { "<w:keepNext/>" } else { "" },
+                        self.zeile_xml(runs),
+                        ausrichtung.xml(),
+                        runs.iter().map(Run::xml).collect::<String>()
+                    ));
+                }
+                Block::Tabelle(t) => o.push_str(&self.tabelle_xml(t)),
+                Block::Seitenumbruch => o.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"),
+                Block::Seitenanfang => o.push_str(&self.mini_absatz(true)),
+            }
+        }
+        o
+    }
+
+    fn tabelle_xml(&self, t: &Tabelle) -> String {
         let linie = |seite: &str| {
             format!("<w:{seite} w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"A6A6A6\"/>")
         };
@@ -286,6 +398,7 @@ impl Doc {
         }
         x.push_str("</w:tblGrid>");
         let zeile = |zellen: &[Zelle], kopf: bool, breiten: &[u32]| -> String {
+            let zxml = |runs: &[Run]| self.zeile_xml(runs);
             let mut z = String::from("<w:tr>");
             if kopf {
                 z = String::from("<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>");
@@ -320,7 +433,8 @@ impl Doc {
                     })
                     .collect();
                 z.push_str(&format!(
-                    "<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/>{span_xml}{farbe}</w:tcPr><w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\"/>{}</w:pPr>{}</w:p></w:tc>",
+                    "<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/>{span_xml}{farbe}</w:tcPr><w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\"{}/>{}</w:pPr>{}</w:p></w:tc>",
+                    zxml(&runs),
                     c.ausrichtung.xml(),
                     runs.iter().map(Run::xml).collect::<String>()
                 ));
@@ -335,15 +449,9 @@ impl Doc {
             x.push_str(&zeile(r, false, &t.breiten));
         }
         x.push_str("</w:tbl>");
-        self.body.push_str(&x);
         // Word braucht nach einer Tabelle einen Absatz, sonst kleben Tabellen zusammen
-        self.body
-            .push_str("<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\"/></w:pPr></w:p>");
-    }
-
-    /// Fügt ein weiteres Dokument an (für Sammeldateien).
-    pub fn anhaengen(&mut self, other: Doc) {
-        self.body.push_str(&other.body);
+        x.push_str(&self.mini_absatz(false));
+        x
     }
 
     pub fn bytes(&self) -> Result<Vec<u8>> {
@@ -367,7 +475,7 @@ impl Doc {
                 "word/document.xml",
                 &format!(
                     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><w:body>{}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"567\" w:right=\"851\" w:bottom=\"567\" w:left=\"1134\" w:header=\"284\" w:footer=\"284\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>",
-                    self.body
+                    self.body()
                 ),
             )?;
             z.finish()

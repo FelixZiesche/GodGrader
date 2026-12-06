@@ -38,6 +38,7 @@ pub fn run() {
             pruefen::bestaetigung_aufheben,
             pruefen::freigeben,
             pruefen::freigabe_zuruecknehmen,
+            pruefen::alle_freigeben,
             pruefen::abschrift_speichern,
             pruefen::protokoll,
             pruefen::seitenbild,
