@@ -15,8 +15,8 @@ pub const BUDGET: u32 = SEITENHOEHE * 90 / 100;
 /// Zuschlag auf die geschätzten Textbreiten (Prozent).
 const BREITEN_ZUSCHLAG: f64 = 1.06;
 
-// Erzeugt aus Google Sans (Regular/Bold), Breite in 1/1000 em.
-const ZEICHEN: [(char, u16, u16); 335] = [
+// Erzeugt aus fonts/GoogleSans-*.ttf (Regular/Bold), Breite in 1/1000 em.
+const ZEICHEN: [(char, u16, u16); 504] = [
     (' ', 232, 234),
     ('!', 236, 284),
     ('"', 320, 395),
@@ -333,9 +333,116 @@ const ZEICHEN: [(char, u16, u16); 335] = [
     ('ż', 486, 508),
     ('Ž', 570, 608),
     ('ž', 486, 508),
+    ('Ɓ', 750, 779),
+    ('Ɔ', 736, 745),
+    ('Ɗ', 851, 874),
+    ('Ə', 779, 816),
+    ('Ɛ', 583, 609),
+    ('ƒ', 573, 624),
+    ('Ƙ', 691, 732),
+    ('ƙ', 504, 557),
+    ('Ơ', 822, 838),
+    ('ơ', 594, 613),
+    ('Ư', 679, 736),
+    ('ư', 600, 653),
+    ('Ƴ', 694, 750),
+    ('ƴ', 569, 634),
+    ('Ǎ', 670, 722),
+    ('ǎ', 531, 560),
+    ('Ǻ', 670, 722),
+    ('ǻ', 531, 560),
+    ('Ǽ', 953, 1006),
+    ('ǽ', 919, 920),
+    ('Ǿ', 822, 838),
+    ('ǿ', 594, 613),
+    ('Ș', 555, 582),
+    ('ș', 471, 503),
+    ('Ț', 530, 579),
+    ('ț', 364, 415),
+    ('ȷ', 209, 257),
+    ('ʹ', 280, 328),
+    ('͵', 280, 328),
+    ('ͺ', 397, 438),
+    (';', 236, 284),
+    ('΄', 381, 451),
+    ('΅', 489, 558),
+    ('Ά', 670, 722),
+    ('·', 236, 284),
+    ('Έ', 663, 780),
+    ('Ή', 815, 927),
+    ('Ί', 362, 491),
+    ('Ό', 901, 992),
+    ('Ύ', 748, 871),
+    ('Ώ', 855, 950),
+    ('ΐ', 297, 350),
+    ('Α', 670, 722),
+    ('Β', 600, 641),
+    ('Γ', 499, 541),
+    ('Δ', 672, 722),
+    ('Ε', 544, 586),
+    ('Ζ', 570, 608),
+    ('Η', 696, 733),
+    ('Θ', 822, 838),
+    ('Ι', 243, 297),
+    ('Κ', 616, 673),
+    ('Λ', 670, 722),
+    ('Μ', 864, 899),
+    ('Ν', 706, 741),
+    ('Ξ', 572, 610),
+    ('Ο', 822, 838),
+    ('Π', 679, 721),
+    ('Ρ', 574, 608),
     ('Σ', 560, 600),
+    ('Τ', 530, 579),
+    ('Υ', 585, 633),
+    ('Φ', 792, 855),
+    ('Χ', 619, 682),
+    ('Ψ', 753, 808),
+    ('Ω', 766, 786),
+    ('Ϊ', 243, 297),
+    ('Ϋ', 585, 633),
+    ('ά', 667, 702),
+    ('έ', 500, 512),
+    ('ή', 559, 597),
+    ('ί', 297, 350),
+    ('ΰ', 555, 593),
+    ('α', 667, 702),
+    ('β', 601, 628),
+    ('γ', 508, 572),
+    ('δ', 569, 592),
+    ('ε', 500, 512),
+    ('ζ', 460, 494),
+    ('η', 559, 597),
+    ('θ', 591, 615),
+    ('ι', 297, 350),
+    ('κ', 504, 557),
+    ('λ', 507, 570),
+    ('μ', 629, 675),
+    ('ν', 508, 572),
+    ('ξ', 476, 492),
+    ('ο', 594, 613),
+    ('π', 695, 730),
+    ('ρ', 596, 624),
+    ('ς', 537, 564),
+    ('σ', 625, 644),
+    ('τ', 486, 539),
+    ('υ', 555, 593),
+    ('φ', 715, 760),
+    ('χ', 488, 549),
+    ('ψ', 703, 763),
+    ('ω', 824, 833),
+    ('ϊ', 297, 350),
+    ('ϋ', 555, 593),
+    ('ό', 594, 613),
+    ('ύ', 555, 593),
+    ('ώ', 824, 833),
+    ('Ϗ', 627, 700),
+    ('ϗ', 515, 576),
+    ('‐', 441, 465),
+    ('‑', 441, 465),
     ('–', 600, 625),
     ('—', 900, 931),
+    ('―', 1032, 1070),
     ('‘', 222, 267),
     ('’', 222, 267),
     ('‚', 222, 267),
@@ -343,16 +450,83 @@ const ZEICHEN: [(char, u16, u16); 335] = [
     ('”', 391, 486),
     ('„', 391, 476),
     ('†', 432, 461),
+    ('‡', 432, 461),
     ('•', 379, 419),
     ('…', 696, 768),
     ('‰', 1093, 1114),
+    ('‱', 1358, 1370),
+    ('′', 272, 340),
+    ('″', 452, 544),
+    ('‹', 346, 385),
+    ('›', 346, 385),
+    ('‼', 456, 533),
+    ('⁂', 865, 912),
+    ('⁃', 392, 416),
+    ('⁄', 171, 190),
+    ('⁇', 949, 987),
+    ('⁈', 706, 774),
+    ('⁉', 695, 761),
+    ('⁎', 425, 462),
+    ('⁏', 229, 260),
+    ('⁑', 399, 446),
+    ('⁕', 652, 685),
+    ('⁰', 367, 383),
+    ('⁴', 338, 360),
+    ('⁵', 310, 319),
+    ('⁶', 318, 328),
+    ('⁷', 293, 307),
+    ('⁸', 311, 322),
+    ('⁹', 318, 328),
+    ('₀', 367, 383),
+    ('₁', 233, 270),
+    ('₂', 298, 315),
+    ('₃', 318, 333),
+    ('₄', 338, 360),
+    ('₅', 310, 319),
+    ('₆', 318, 328),
+    ('₇', 293, 307),
+    ('₈', 311, 322),
+    ('₉', 318, 328),
     ('€', 634, 662),
+    ('←', 1074, 1123),
+    ('↑', 451, 559),
     ('→', 1074, 1123),
+    ('↓', 451, 559),
+    ('↖', 762, 792),
+    ('↗', 762, 792),
+    ('↘', 762, 792),
+    ('↙', 762, 792),
+    ('⇄', 1092, 1142),
+    ('∂', 565, 576),
+    ('∆', 662, 704),
+    ('∏', 672, 712),
+    ('∑', 570, 608),
     ('−', 556, 581),
+    ('∕', 300, 346),
+    ('√', 678, 730),
+    ('∞', 737, 748),
+    ('∫', 341, 355),
+    ('≈', 534, 563),
+    ('≠', 566, 593),
     ('≤', 495, 529),
     ('≥', 495, 529),
+    ('⋅', 268, 314),
+    ('⋯', 698, 770),
+    ('■', 856, 860),
+    ('□', 856, 860),
+    ('▲', 870, 870),
+    ('△', 870, 870),
+    ('◊', 529, 553),
+    ('○', 834, 836),
+    ('◌', 687, 687),
+    ('●', 834, 836),
     ('✓', 934, 934),
 ];
+
+/// Ist das Zeichen in der eingebetteten Schrift vorhanden?
+pub fn hat_zeichen(c: char) -> bool {
+    ZEICHEN.binary_search_by(|(z, _, _)| z.cmp(&c)).is_ok()
+}
 
 /// Zeichenbreite in 1/1000 em.
 fn zeichen(c: char, fett: bool) -> u32 {
@@ -366,62 +540,112 @@ fn zeichen(c: char, fett: bool) -> u32 {
     }
 }
 
-/// Anzahl Zeilen, die die Runs in einer Spalte der Breite `breite`
-/// (Twips) brauchen. Umbruch an Leerzeichen wie in Word.
-pub fn zeilen(runs: &[Run], breite: u32) -> u32 {
-    let breite = breite.max(200) as f64;
-    // Zeichen mit Breite in Twips
-    let mut zeichen_liste: Vec<(char, f64)> = Vec::new();
-    for r in runs {
-        let hp = r.groesse.unwrap_or(22) as f64;
-        for c in r.text.chars() {
-            let w = if c == '\t' {
-                709.0
-            } else {
-                zeichen(c, r.fett) as f64 / 1000.0 * hp * 10.0 * BREITEN_ZUSCHLAG
-            };
-            zeichen_liste.push((c, w));
-        }
+/// Breite eines Zeichens in Twips (ohne Zuschlag).
+pub fn zeichen_twips(c: char, fett: bool, halbpunkte: u32) -> f64 {
+    if c == '\t' {
+        return 709.0;
     }
-    let mut gesamt = 0;
-    for logische in zeichen_liste.split(|(c, _)| *c == '\n') {
-        let mut n = 1;
-        let mut zeile = 0.0;
-        // Wörter mit dem folgenden Leerzeichen
-        let mut wort = 0.0;
-        let mut leer = 0.0;
-        let flush = |wort: &mut f64, leer: &mut f64, zeile: &mut f64, n: &mut u32| {
-            if *wort > 0.0 {
-                if *zeile > 0.0 && *zeile + *wort > breite {
-                    *n += 1;
-                    *zeile = 0.0;
-                }
-                // Überlange Wörter brechen hart
-                while *wort > breite {
-                    *n += 1;
-                    *wort -= breite;
-                }
-                *zeile += *wort;
-            }
-            *zeile += *leer;
-            *wort = 0.0;
-            *leer = 0.0;
-        };
-        for &(c, w) in logische {
-            if c == ' ' {
-                leer += w;
-                flush(&mut wort, &mut leer, &mut zeile, &mut n);
-            } else {
-                wort += w;
-            }
-        }
-        flush(&mut wort, &mut leer, &mut zeile, &mut n);
-        gesamt += n;
-    }
-    gesamt.max(1)
+    zeichen(c, fett) as f64 / 1000.0 * halbpunkte as f64 * 10.0
 }
 
-fn zellraender(t: &Tabelle) -> (u32, u32) {
+/// Breite eines Runs in Twips (ohne Zuschlag), z. B. zum Zeichnen.
+pub fn breite_twips(r: &Run) -> f64 {
+    let hp = r.groesse.unwrap_or(22);
+    r.text.chars().map(|c| zeichen_twips(c, r.fett, hp)).sum()
+}
+
+/// Bricht die Runs in Zeilen für eine Spalte der Breite `breite` (Twips) um,
+/// wie Word an Leerzeichen. Jede Zeile besteht aus Runs mit derselben
+/// Auszeichnung wie die Eingabe. `\n` beginnt eine neue Zeile.
+pub fn umbrechen(runs: &[Run], breite: u32) -> Vec<Vec<Run>> {
+    let breite = breite.max(200) as f64;
+    let mut zeilen: Vec<Vec<Run>> = vec![vec![]];
+    let mut zeile_b = 0.0;
+    let mut wort: Vec<(char, f64, usize)> = Vec::new();
+    // Zeichen an die letzte Zeile hängen (gleiche Auszeichnung zusammenfassen)
+    fn anhaengen(zeile: &mut Vec<Run>, r: &Run, c: char) {
+        if let Some(letzt) = zeile.last_mut() {
+            if letzt.fett == r.fett
+                && letzt.kursiv == r.kursiv
+                && letzt.groesse == r.groesse
+                && letzt.farbe == r.farbe
+            {
+                letzt.text.push(c);
+                return;
+            }
+        }
+        zeile.push(Run {
+            text: c.to_string(),
+            ..r.clone()
+        });
+    }
+    fn ende_trimmen(zeile: &mut Vec<Run>) {
+        while let Some(l) = zeile.last_mut() {
+            let t = l.text.trim_end_matches(' ').len();
+            l.text.truncate(t);
+            if l.text.is_empty() {
+                zeile.pop();
+            } else {
+                break;
+            }
+        }
+    }
+    let wort_setzen =
+        |wort: &mut Vec<(char, f64, usize)>, zeilen: &mut Vec<Vec<Run>>, zeile_b: &mut f64| {
+            if wort.is_empty() {
+                return;
+            }
+            let wb: f64 = wort.iter().map(|w| w.1).sum();
+            if *zeile_b > 0.0 && *zeile_b + wb > breite {
+                ende_trimmen(zeilen.last_mut().unwrap());
+                zeilen.push(vec![]);
+                *zeile_b = 0.0;
+            }
+            for &(c, w, ri) in wort.iter() {
+                // Überlange Wörter brechen hart
+                if *zeile_b > 0.0 && *zeile_b + w > breite {
+                    zeilen.push(vec![]);
+                    *zeile_b = 0.0;
+                }
+                anhaengen(zeilen.last_mut().unwrap(), &runs[ri], c);
+                *zeile_b += w;
+            }
+            wort.clear();
+        };
+    for (ri, r) in runs.iter().enumerate() {
+        let hp = r.groesse.unwrap_or(22);
+        for c in r.text.chars() {
+            let w = zeichen_twips(c, r.fett, hp) * BREITEN_ZUSCHLAG;
+            match c {
+                '\n' => {
+                    wort_setzen(&mut wort, &mut zeilen, &mut zeile_b);
+                    ende_trimmen(zeilen.last_mut().unwrap());
+                    zeilen.push(vec![]);
+                    zeile_b = 0.0;
+                }
+                ' ' => {
+                    wort_setzen(&mut wort, &mut zeilen, &mut zeile_b);
+                    if zeile_b > 0.0 {
+                        anhaengen(zeilen.last_mut().unwrap(), r, ' ');
+                        zeile_b += w;
+                    }
+                }
+                _ => wort.push((c, w, ri)),
+            }
+        }
+    }
+    wort_setzen(&mut wort, &mut zeilen, &mut zeile_b);
+    ende_trimmen(zeilen.last_mut().unwrap());
+    zeilen
+}
+
+/// Anzahl Zeilen, die die Runs in einer Spalte der Breite `breite`
+/// (Twips) brauchen.
+pub fn zeilen(runs: &[Run], breite: u32) -> u32 {
+    (umbrechen(runs, breite).len() as u32).max(1)
+}
+
+pub fn zellraender(t: &Tabelle) -> (u32, u32) {
     if t.eng {
         (40, 10)
     } else {
@@ -430,7 +654,7 @@ fn zellraender(t: &Tabelle) -> (u32, u32) {
 }
 
 /// Höhen der Tabellenzeilen (Kopf zuerst, wenn vorhanden).
-fn zeilenhoehen(t: &Tabelle) -> (Option<u32>, Vec<u32>) {
+pub fn zeilenhoehen(t: &Tabelle) -> (Option<u32>, Vec<u32>) {
     let (lr, ob) = zellraender(t);
     let zeile = |zellen: &[super::docx::Zelle], kopf: bool| -> u32 {
         let mut spalte = 0usize;

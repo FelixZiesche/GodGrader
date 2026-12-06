@@ -1,0 +1,7 @@
+Copyright 2025 The Google Sans Project Authors (github.com/googlefonts/googlesans)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+The full license text is available at: https://openfontlicense.org
+
+The files in this folder are subsets (Latin characters and a few symbols)
+of Google Sans Regular and Bold, used to embed the font in PDF exports.

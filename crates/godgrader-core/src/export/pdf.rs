@@ -1,0 +1,342 @@
+//! PDF aus einem [`Doc`]: eigener Satz mit PDFium und eingebetteter
+//! Google Sans (Teilmenge, OFL). Gleiche Seitenränder und Schriftgrößen
+//! wie die Word-Ausgaben. Absätze werden zeilenweise, Tabellen
+//! zeilenweise auf Folgeseiten umbrochen (Tabellenkopf wird wiederholt).
+
+use pdfium_render::prelude::*;
+
+use super::docx::{
+    groesste, zeilenhoehe, Ausrichtung, Block, Doc, Run, Tabelle, Zelle, MINI_ABSATZ, NACH_STANDARD,
+};
+use super::seiten::{breite_twips, umbrechen, zeilenhoehen, zellraender};
+use crate::{Error, Result};
+
+const REGULAR: &[u8] = include_bytes!("../../fonts/GoogleSans-Regular.ttf");
+const FETT: &[u8] = include_bytes!("../../fonts/GoogleSans-Bold.ttf");
+
+// A4 und Ränder in Twips (wie docx.rs)
+const SEITE_B: u32 = 11906;
+const SEITE_H: u32 = 16838;
+const RAND_L: u32 = 1134;
+const RAND_O: u32 = 567;
+const RAND_U: u32 = 567;
+const UNTEN: u32 = SEITE_H - RAND_U;
+
+fn fehler(e: PdfiumError) -> Error {
+    Error::Ungueltig(format!("PDF konnte nicht erzeugt werden: {e}"))
+}
+
+fn pt(tw: f64) -> f32 {
+    (tw / 20.0) as f32
+}
+
+fn farbe(hex: &str) -> PdfColor {
+    PdfColor::from_hex(&format!("#{hex}")).unwrap_or(PdfColor::BLACK)
+}
+
+/// Zeichen, die in der Schrift fehlen, ersetzen.
+fn zeichen_ersetzen(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '✗' | '✘' => '×',
+            '\t' => ' ',
+            c if c.is_whitespace() || super::seiten::hat_zeichen(c) => c,
+            _ => '?',
+        })
+        .collect()
+}
+
+struct Satz<'a> {
+    doc: PdfDocument<'a>,
+    seite: Option<PdfPage<'a>>,
+    y: u32,
+    regular: PdfFontToken,
+    fett: PdfFontToken,
+}
+
+impl<'a> Satz<'a> {
+    fn neue_seite(&mut self) -> Result<()> {
+        self.seite_abschliessen()?;
+        let mut s = self
+            .doc
+            .pages_mut()
+            .create_page_at_end(PdfPagePaperSize::a4())
+            .map_err(fehler)?;
+        s.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::AutomaticOnDrop);
+        self.seite = Some(s);
+        self.y = RAND_O;
+        Ok(())
+    }
+
+    /// Inhalt der aktuellen Seite in das Dokument schreiben.
+    fn seite_abschliessen(&mut self) -> Result<()> {
+        if let Some(mut s) = self.seite.take() {
+            s.regenerate_content().map_err(fehler)?;
+        }
+        Ok(())
+    }
+
+    fn platz(&mut self, h: u32) -> Result<()> {
+        if self.seite.is_none() || (self.y + h > UNTEN && self.y > RAND_O) {
+            self.neue_seite()?;
+        }
+        Ok(())
+    }
+
+    /// Eine Zeile aus Runs zeichnen; `x` und `oben` in Twips.
+    fn zeile(&mut self, runs: &[Run], x: f64, oben: u32, hp: u32) -> Result<()> {
+        let grundlinie = oben as f64 + hp as f64 * 10.0 * 0.99;
+        let mut x = x;
+        for r in runs {
+            let text = zeichen_ersetzen(&r.text);
+            let breite = breite_twips(r);
+            if !text.trim().is_empty() {
+                let font = if r.fett { self.fett } else { self.regular };
+                let groesse = r.groesse.unwrap_or(22) as f32 / 2.0;
+                let mut obj =
+                    PdfPageTextObject::new(&self.doc, &text, font, PdfPoints::new(groesse))
+                        .map_err(fehler)?;
+                obj.set_fill_color(farbe(r.farbe.as_deref().unwrap_or("000000")))
+                    .map_err(fehler)?;
+                if r.kursiv {
+                    obj.skew_degrees(0.0, 12.0).map_err(fehler)?;
+                }
+                obj.translate(
+                    PdfPoints::new(pt(x)),
+                    PdfPoints::new(pt(SEITE_H as f64 - grundlinie)),
+                )
+                .map_err(fehler)?;
+                self.seite
+                    .as_mut()
+                    .expect("Seite")
+                    .objects_mut()
+                    .add_text_object(obj)
+                    .map_err(fehler)?;
+            }
+            x += breite;
+        }
+        Ok(())
+    }
+
+    fn rechteck(
+        &mut self,
+        l: f64,
+        o: f64,
+        r: f64,
+        u: f64,
+        fuellung: Option<&str>,
+        linie: bool,
+    ) -> Result<()> {
+        let rect =
+            PdfRect::new_from_values(pt(SEITE_H as f64 - u), pt(l), pt(SEITE_H as f64 - o), pt(r));
+        let (strich, breite) = if linie {
+            (Some(farbe("A6A6A6")), Some(PdfPoints::new(0.5)))
+        } else {
+            (None, None)
+        };
+        self.seite
+            .as_mut()
+            .expect("Seite")
+            .objects_mut()
+            .create_path_object_rect(rect, strich, breite, fuellung.map(farbe))
+            .map_err(fehler)?;
+        Ok(())
+    }
+
+    fn absatz(
+        &mut self,
+        runs: &[Run],
+        ausrichtung: Ausrichtung,
+        vor: u32,
+        nach: Option<u32>,
+        breite: u32,
+    ) -> Result<()> {
+        let hp = groesste(runs);
+        let lh = zeilenhoehe(hp);
+        let zeilen = umbrechen(runs, breite);
+        self.platz(vor + lh)?;
+        self.y += vor;
+        for z in &zeilen {
+            self.platz(lh)?;
+            let w: f64 = z.iter().map(breite_twips).sum();
+            let x = RAND_L as f64
+                + match ausrichtung {
+                    Ausrichtung::Links => 0.0,
+                    Ausrichtung::Mitte => (breite as f64 - w) / 2.0,
+                    Ausrichtung::Rechts => breite as f64 - w,
+                };
+            let oben = self.y;
+            self.zeile(z, x, oben, hp)?;
+            self.y += lh;
+        }
+        self.y += nach.unwrap_or(NACH_STANDARD);
+        Ok(())
+    }
+
+    fn tabellenzeile(&mut self, t: &Tabelle, zellen: &[Zelle], kopf: bool, h: u32) -> Result<()> {
+        let (lr, ob) = zellraender(t);
+        let mut spalte = 0usize;
+        let mut x = RAND_L as f64;
+        let oben = self.y;
+        for c in zellen {
+            let span = c.spannen.max(1) as usize;
+            let w: u32 = t.breiten.iter().skip(spalte).take(span).sum();
+            spalte += span;
+            let fuellung = c.farbe.clone().or_else(|| kopf.then(|| "E6E6E6".into()));
+            if fuellung.is_some() || !t.ohne_linien {
+                self.rechteck(
+                    x,
+                    oben as f64,
+                    x + w as f64,
+                    (oben + h) as f64,
+                    fuellung.as_deref(),
+                    !t.ohne_linien,
+                )?;
+            }
+            let runs: Vec<Run> = c
+                .runs
+                .iter()
+                .cloned()
+                .map(|mut r| {
+                    r.fett |= kopf;
+                    r
+                })
+                .collect();
+            let hp = groesste(&runs);
+            let lh = zeilenhoehe(hp);
+            let innen = w.saturating_sub(2 * lr);
+            let mut y = oben + ob;
+            for z in umbrechen(&runs, innen) {
+                let zw: f64 = z.iter().map(breite_twips).sum();
+                let zx = x
+                    + lr as f64
+                    + match c.ausrichtung {
+                        Ausrichtung::Links => 0.0,
+                        Ausrichtung::Mitte => (innen as f64 - zw) / 2.0,
+                        Ausrichtung::Rechts => innen as f64 - zw,
+                    };
+                self.zeile(&z, zx, y, hp)?;
+                y += lh;
+            }
+            x += w as f64;
+        }
+        self.y = oben + h;
+        Ok(())
+    }
+
+    fn tabelle(&mut self, t: &Tabelle) -> Result<()> {
+        let (k, z) = zeilenhoehen(t);
+        let erste = z.first().copied().unwrap_or(0);
+        self.platz(k.unwrap_or(0) + erste)?;
+        if let Some(kh) = k {
+            self.tabellenzeile(t, &t.kopf, true, kh)?;
+        }
+        for (zeile, &h) in t.zeilen.iter().zip(&z) {
+            if self.y + h > UNTEN && self.y > RAND_O {
+                self.neue_seite()?;
+                if let Some(kh) = k {
+                    self.tabellenzeile(t, &t.kopf, true, kh)?;
+                }
+            }
+            self.tabellenzeile(t, zeile, false, h)?;
+        }
+        self.y += MINI_ABSATZ;
+        Ok(())
+    }
+}
+
+/// Setzt das Dokument als PDF. Feste Seitenwechsel aus dem Dokument
+/// werden übernommen.
+pub fn doc_zu_pdf(d: &Doc) -> Result<Vec<u8>> {
+    let pdfium = crate::pdfium::pdfium()?;
+    let mut doc = pdfium.create_new_pdf().map_err(fehler)?;
+    let regular = doc
+        .fonts_mut()
+        .load_true_type_from_bytes(REGULAR, true)
+        .map_err(fehler)?;
+    let fett = doc
+        .fonts_mut()
+        .load_true_type_from_bytes(FETT, true)
+        .map_err(fehler)?;
+    let mut s = Satz {
+        doc,
+        seite: None,
+        y: RAND_O,
+        regular,
+        fett,
+    };
+    let breite = SEITE_B - RAND_L - 851;
+    let bloecke = &d.bloecke;
+    for (i, b) in bloecke.iter().enumerate() {
+        match b {
+            Block::Absatz {
+                runs,
+                ausrichtung,
+                vor,
+                nach,
+                mit_naechstem,
+            } => {
+                if *mit_naechstem {
+                    // Überschrift mit dem Anfang des Folgenden zusammenhalten
+                    let mut bedarf = super::seiten::hoehe(b);
+                    if let Some(n) = bloecke.get(i + 1) {
+                        bedarf += match n {
+                            Block::Tabelle(t) => {
+                                let (k, z) = zeilenhoehen(t);
+                                k.unwrap_or(0) + z.first().copied().unwrap_or(0)
+                            }
+                            Block::Absatz { runs, .. } => 2 * zeilenhoehe(groesste(runs)),
+                            _ => 0,
+                        };
+                    }
+                    s.platz(bedarf)?;
+                }
+                s.absatz(runs, *ausrichtung, *vor, *nach, breite)?;
+            }
+            Block::Tabelle(t) => s.tabelle(t)?,
+            Block::Seitenumbruch | Block::Seitenanfang => s.neue_seite()?,
+        }
+    }
+    if s.seite.is_none() {
+        s.neue_seite()?;
+    }
+    s.seite_abschliessen()?;
+    s.doc.save_to_bytes().map_err(fehler)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pdf_mit_text_und_tabelle() {
+        if crate::pdfium::pdfium().is_err() {
+            eprintln!("PDFium fehlt, Test übersprungen");
+            return;
+        }
+        let mut d = Doc::neu();
+        d.titel("Auswertung – Übersicht");
+        d.absatz(&[Run::f("Fett "), Run::k("kursiv „Zitat“ → ✓ ✗")]);
+        d.tabelle(&Tabelle {
+            breiten: vec![2000, super::super::docx::BREITE - 2000],
+            kopf: vec![Zelle::t("A"), Zelle::t("B")],
+            zeilen: (0..80)
+                .map(|i| vec![Zelle::t(format!("{i}")), Zelle::t("Zeile mit Text")])
+                .collect(),
+            ..Default::default()
+        });
+        let bytes = doc_zu_pdf(&d).unwrap();
+        if let Ok(z) = std::env::var("GODGRADER_PDF_TEST") {
+            std::fs::write(z, &bytes).unwrap();
+        }
+        assert_eq!(&bytes[..5], b"%PDF-");
+        let pdfium = crate::pdfium::pdfium().unwrap();
+        let geladen = pdfium.load_pdf_from_byte_vec(bytes, None).unwrap();
+        assert!(geladen.pages().len() >= 2, "Tabelle läuft über zwei Seiten");
+        let text = geladen.pages().get(0).unwrap().text().unwrap().all();
+        assert!(
+            text.contains("Übersicht") && text.contains("Zitat"),
+            "{text}"
+        );
+    }
+}

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::docx::{Doc, Run, Tabelle, Zelle, BREITE};
 use super::statistik::{self, KlausurZeile, Quote, Statistik};
 use crate::ewh::{be_text, ElementArt, Erwartungshorizont, Stufe};
-use crate::ki::speicher::BewertungZeile;
+use crate::ki::speicher::{AbschriftZeile, BewertungZeile};
 use crate::projekt::{Projekt, ProjektMeta};
 use crate::scans::KlausurStatus;
 use crate::{Error, Result};
@@ -28,6 +28,9 @@ pub struct ExportOptionen {
     pub loesungen: bool,
     /// Auswertungs-PowerPoint für die Besprechung mit der Klasse.
     pub praesentation: bool,
+    /// Ausführliche Auswertung je Schüler als PDF (Text des Schülers und
+    /// vollständige Bewertung, ohne Kürzung).
+    pub pdf_je_schueler: bool,
 }
 
 impl Default for ExportOptionen {
@@ -41,6 +44,7 @@ impl Default for ExportOptionen {
             klarnamen: true,
             loesungen: true,
             praesentation: true,
+            pdf_je_schueler: false,
         }
     }
 }
@@ -550,12 +554,15 @@ fn zelle_pt(mut z: Zelle, pt: u32) -> Zelle {
 
 /// Je Aufgabe: was gelungen ist (✓) und je Bewertungselement mit
 /// fehlenden BE, was erwartet war, was in der Antwort steht und was fehlt.
+/// `abschriften`: ausführliche Fassung für das PDF je Schüler. Dann bekommt
+/// jede Aufgabe ihren Abschnitt mit dem Text des Schülers, auch bei vollen BE.
 fn einzelheiten(
     d: &mut Doc,
     ewh: &Erwartungshorizont,
     bew: &[BewertungZeile],
     loesungen: bool,
     stil: Stil,
+    abschriften: Option<&[AbschriftZeile]>,
 ) {
     d.ueberschrift("Ihre Aufgaben im Einzelnen");
     let mut volle = Vec::new();
@@ -660,14 +667,16 @@ fn einzelheiten(
                 }]);
             }
         }
-        if !fehlt {
+        if !fehlt && abschriften.is_none() {
             volle.push(a.nr.clone());
             continue;
         }
         if erste {
-            d.absatz_mit_naechstem(&[Run::k(
-                "Bei jeder Aufgabe sehen Sie, was gelungen ist (✓) und wo BE fehlen (✗): was erwartet war, was Sie geschrieben haben und was gefehlt hat oder falsch war.",
-            )
+            d.absatz_mit_naechstem(&[Run::k(if abschriften.is_some() {
+                "Bei jeder Aufgabe sehen Sie Ihren Text und darunter die Bewertung: was gelungen ist (✓) und wo BE fehlen (✗), mit dem, was erwartet war, und dem, was gefehlt hat oder falsch war."
+            } else {
+                "Bei jeder Aufgabe sehen Sie, was gelungen ist (✓) und wo BE fehlen (✗): was erwartet war, was Sie geschrieben haben und was gefehlt hat oder falsch war."
+            })
             .pt(stil.text)]);
             erste = false;
         }
@@ -690,6 +699,42 @@ fn einzelheiten(
                 ausrichtung: super::docx::Ausrichtung::Links,
                 vor: 0,
                 nach: Some(80),
+                mit_naechstem: true,
+            });
+        }
+        // Ausführlich: der vollständige Text des Schülers zu dieser Aufgabe
+        if let Some(abschriften) = abschriften {
+            d.bloecke.push(super::docx::Block::Absatz {
+                runs: vec![Run::f("Ihr Text").pt(stil.label).grau()],
+                ausrichtung: super::docx::Ausrichtung::Links,
+                vor: 60,
+                nach: Some(20),
+                mit_naechstem: true,
+            });
+            let text = abschriften
+                .iter()
+                .filter(|x| x.aufgabe == a.nr)
+                .map(|x| x.text.trim())
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            if text.is_empty() {
+                d.absatz(&[Run::k("Zu dieser Aufgabe liegt kein Text vor.").pt(stil.text)]);
+            } else {
+                for absatz in text.split("\n\n").map(str::trim).filter(|t| !t.is_empty()) {
+                    d.absatz_mit(
+                        &[Run::t(absatz).pt(stil.text)],
+                        super::docx::Ausrichtung::Links,
+                        0,
+                        Some(80),
+                    );
+                }
+            }
+            d.bloecke.push(super::docx::Block::Absatz {
+                runs: vec![Run::f("Bewertung").pt(stil.label).grau()],
+                ausrichtung: super::docx::Ausrichtung::Links,
+                vor: 60,
+                nach: Some(20),
                 mit_naechstem: true,
             });
         }
@@ -756,58 +801,15 @@ fn notenschluessel_fuss(d: &mut Doc, ewh: &Erwartungshorizont) {
     );
 }
 
-/// Seiten je Korrekturbogen: Jeder Bogen hat genau so viele Seiten (mit
-/// Leerseiten aufgefüllt), damit alle Bögen am Stück gedruckt werden können.
-pub const BOGEN_SEITEN: usize = 4;
-
-/// Korrekturbogen mit fester Seitenaufteilung auf genau 4 Seiten. Passt der
-/// Inhalt nicht, wird er kompakter gesetzt und lange Texte gekürzt.
-pub fn korrekturbogen(
-    p: &Projekt,
+/// Tabelle „Bewertung“ und ausgefüllte Bewertungsraster.
+fn bewertung_und_raster(
+    d: &mut Doc,
     ewh: &Erwartungshorizont,
-    meta: &ProjektMeta,
-    kid: &str,
-    label: &str,
-    loesungen: bool,
-) -> Result<Doc> {
-    let mut letzter = None;
-    for stil in Stil::STUFEN {
-        let mut d = korrekturbogen_mit(p, ewh, meta, kid, label, loesungen, stil)?;
-        let n = super::seiten::fest_aufteilen(&mut d, BOGEN_SEITEN);
-        if n <= BOGEN_SEITEN {
-            return Ok(d);
-        }
-        letzter = Some(d);
-    }
-    // Auch kompakt zu lang: auf 8 Seiten aufgefüllt
-    Ok(letzter.expect("mindestens eine Stufe"))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn korrekturbogen_mit(
-    p: &Projekt,
-    ewh: &Erwartungshorizont,
-    meta: &ProjektMeta,
-    kid: &str,
-    label: &str,
+    bew: &[BewertungZeile],
+    z: &KlausurZeile,
     loesungen: bool,
     stil: Stil,
-) -> Result<Doc> {
-    let k = p.klausur(kid)?;
-    let bew = p.bewertungen(kid)?;
-    let z = statistik::zeile(ewh, kid, &k.bezeichnung, &bew);
-    let mut d = Doc::neu();
-    kopf(
-        &mut d,
-        ewh,
-        meta,
-        &titel_mit(ewh, "Korrekturbogen"),
-        label,
-        Some(&k.bezeichnung),
-    );
-
-    ergebnis_kasten(&mut d, ewh, &z);
-
+) {
     d.ueberschrift("Bewertung");
     let b_auf = 1150;
     let b_be = 1350;
@@ -909,8 +911,63 @@ fn korrekturbogen_mit(
             ..Default::default()
         });
     }
+}
 
-    einzelheiten(&mut d, ewh, &bew, loesungen, stil);
+/// Seiten je Korrekturbogen: Jeder Bogen hat genau so viele Seiten (mit
+/// Leerseiten aufgefüllt), damit alle Bögen am Stück gedruckt werden können.
+pub const BOGEN_SEITEN: usize = 4;
+
+/// Korrekturbogen mit fester Seitenaufteilung auf genau 4 Seiten. Passt der
+/// Inhalt nicht, wird er kompakter gesetzt und lange Texte gekürzt.
+pub fn korrekturbogen(
+    p: &Projekt,
+    ewh: &Erwartungshorizont,
+    meta: &ProjektMeta,
+    kid: &str,
+    label: &str,
+    loesungen: bool,
+) -> Result<Doc> {
+    let mut letzter = None;
+    for stil in Stil::STUFEN {
+        let mut d = korrekturbogen_mit(p, ewh, meta, kid, label, loesungen, stil)?;
+        let n = super::seiten::fest_aufteilen(&mut d, BOGEN_SEITEN);
+        if n <= BOGEN_SEITEN {
+            return Ok(d);
+        }
+        letzter = Some(d);
+    }
+    // Auch kompakt zu lang: auf 8 Seiten aufgefüllt
+    Ok(letzter.expect("mindestens eine Stufe"))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn korrekturbogen_mit(
+    p: &Projekt,
+    ewh: &Erwartungshorizont,
+    meta: &ProjektMeta,
+    kid: &str,
+    label: &str,
+    loesungen: bool,
+    stil: Stil,
+) -> Result<Doc> {
+    let k = p.klausur(kid)?;
+    let bew = p.bewertungen(kid)?;
+    let z = statistik::zeile(ewh, kid, &k.bezeichnung, &bew);
+    let mut d = Doc::neu();
+    kopf(
+        &mut d,
+        ewh,
+        meta,
+        &titel_mit(ewh, "Korrekturbogen"),
+        label,
+        Some(&k.bezeichnung),
+    );
+
+    ergebnis_kasten(&mut d, ewh, &z);
+
+    bewertung_und_raster(&mut d, ewh, &bew, &z, loesungen, stil);
+
+    einzelheiten(&mut d, ewh, &bew, loesungen, stil, None);
 
     // Gesamtrückmeldung: Stärken und Tipps für die nächste Klausur
     if let Some(f) = p.feedback(kid)?.filter(|f| !f.text.trim().is_empty()) {
@@ -929,6 +986,42 @@ fn korrekturbogen_mit(
         nach: None,
         mit_naechstem: true,
     });
+    notenschluessel_fuss(&mut d, ewh);
+    Ok(d)
+}
+
+/// Ausführliche Auswertung einer Klausur für das PDF je Schüler: wie der
+/// Korrekturbogen, aber ohne Kürzung und mit dem vollständigen Text des
+/// Schülers zu jeder Aufgabe. Keine Seitenbegrenzung.
+pub fn auswertung_schueler(
+    p: &Projekt,
+    ewh: &Erwartungshorizont,
+    meta: &ProjektMeta,
+    kid: &str,
+    label: &str,
+) -> Result<Doc> {
+    let k = p.klausur(kid)?;
+    let bew = p.bewertungen(kid)?;
+    let abschriften = p.abschriften(kid)?;
+    let z = statistik::zeile(ewh, kid, &k.bezeichnung, &bew);
+    let stil = Stil::STUFEN[0];
+    let mut d = Doc::neu();
+    d.exakt = true;
+    kopf(
+        &mut d,
+        ewh,
+        meta,
+        &titel_mit(ewh, "Auswertung"),
+        label,
+        Some(&k.bezeichnung),
+    );
+    ergebnis_kasten(&mut d, ewh, &z);
+    bewertung_und_raster(&mut d, ewh, &bew, &z, true, stil);
+    einzelheiten(&mut d, ewh, &bew, true, stil, Some(&abschriften));
+    if let Some(f) = p.feedback(kid)?.filter(|f| !f.text.trim().is_empty()) {
+        d.ueberschrift("Gesamtrückmeldung");
+        d.absatz(&md_runs(f.text.trim()));
+    }
     notenschluessel_fuss(&mut d, ewh);
     Ok(d)
 }
@@ -1497,6 +1590,22 @@ pub fn exportieren(p: &Projekt, ordner: &Path, opt: &ExportOptionen) -> Result<E
             None => bericht.ohne_feedback.push(k.bezeichnung.clone()),
         }
     }
+    if opt.pdf_je_schueler {
+        let unter = "Auswertungen_PDF";
+        std::fs::create_dir_all(ordner.join(unter))?;
+        for k in &freigegeben {
+            let d = auswertung_schueler(p, &ewh, &meta, &k.id, label)?;
+            schreiben(
+                ordner,
+                &format!(
+                    "{unter}/Auswertung_{}_{projekt}.pdf",
+                    dateiname(&k.bezeichnung)
+                ),
+                &super::pdf::doc_zu_pdf(&d)?,
+                &mut bericht,
+            )?;
+        }
+    }
     if opt.statistik {
         schreiben(
             ordner,
@@ -1981,6 +2090,16 @@ mod vorschau {
                 )
                 .unwrap();
         }
+        let texte_h = [
+            ("1a", "Die vier Ziele sind Preisniveaustabilität, hoher Beschäftigungsstand, außenwirtschaftliches Gleichgewicht und stetiges Wirtschaftswachstum.\n\nDie Preise sind 2025 um 2,2 % gestiegen, das Ziel ist also fast erreicht. Die Arbeitslosenquote liegt bei 6,3 %, das ist kein hoher Beschäftigungsstand. Exportüberschuss ist gut für Deutschland, deshalb ist das außenwirtschaftliche Gleichgewicht erreicht. Das Wachstum war mit 0,2 % sehr schwach."),
+            ("1b", "Fall A: Der Tankrabatt hilft gegen die Inflation, weil Benzin billiger wird. Betroffen sind Preisniveaustabilität und Umweltschutz, Zielkonflikt.\n\nFall B: Das außenwirtschaftliche Gleichgewicht wird besser.\n\nFall C: Höhere Steuern auf Energie machen alles teurer, das ist schlecht für die Preisniveaustabilität, aber gut für die Umwelt (Zielkonflikt)."),
+            ("2", "1.250.000 − 1.091.946 + 1.091.946 = 1.250.000\nEs fehlen also 1.250.000 Fachkräfte.\n\nEs fehlen vor allem Fachkräfte, weil die Arbeitslosen oft nicht die passende Ausbildung haben."),
+            ("3", "KI verändert die Wirtschaft stark, viele Berufe fallen weg und neue entstehen. Viele Betriebe setzen schon KI ein (M3). Das ist ein Strukturwandel, weil sich die Branchen verschieben."),
+            ("6", "Marktversagen ist, wenn ein Markt pleitegeht und der Staat helfen muss.\n\nFür die Aussage spricht, dass Unternehmen schneller sind als der Staat und besser wissen, was sie brauchen. Außerdem kostet staatliche Förderung viel Geld.\n\nDagegen spricht, dass wenige große Konzerne den KI-Markt beherrschen und die Preise bestimmen können. Ohne den Staat gibt es keinen Wettbewerb. Außerdem verlieren viele Menschen ihre Arbeit und brauchen Hilfe.\n\nIch finde, der Staat sollte den KI-Wandel nicht allein dem Markt überlassen, weil sonst die Marktmacht zu groß wird. Er sollte aber nur Regeln setzen und nicht selbst alles bestimmen."),
+        ];
+        for (nr, t) in texte_h {
+            p.abschrift_aendern("h", nr, t).unwrap();
+        }
         p.freigeben("h", &e).unwrap();
         p.feedback_speichern(
             "h",
@@ -2038,6 +2157,14 @@ mod vorschau {
         );
         let (name, bytes) = korrekturbogen_einzeln(&p, "l").unwrap();
         std::fs::write(Path::new(&ziel).join(name), bytes).unwrap();
-        exportieren(&p, Path::new(&ziel), &ExportOptionen::default()).unwrap();
+        exportieren(
+            &p,
+            Path::new(&ziel),
+            &ExportOptionen {
+                pdf_je_schueler: crate::pdfium::pdfium().is_ok(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     }
 }
