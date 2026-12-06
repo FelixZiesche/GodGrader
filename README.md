@@ -204,15 +204,19 @@ geändert haben. Liegt der Anteil schlechter Noten über Ihrer Warnschwelle, ers
 ### Schritt 7: Rückmeldungen und Export (Seite „Export“)
 
 1. **Rückmeldungen (optional):** **Fehlende erzeugen** lässt die KI für jede freigegebene Klausur eine Rückmeldung
-   schreiben: 2 bis 3 Stärken und 2 bis 3 Entwicklungsfelder, jeweils mit Aufgabennummer, und einen Tipp (Oberstufe mit „Sie“, Sek I mit „du“). Sie
+   schreiben: 2 bis 3 Stärken mit Aufgabennummer und 2 Tipps für die nächste Klausur (immer mit „Sie“). Sie
    können jeden Text frei ändern. Er wird gespeichert, sobald Sie das Feld verlassen.
 2. Wählen Sie, was exportiert werden soll:
    - **Notenliste** als Excel (mit einem Blatt „Statistik“) und als CSV
-   - **Korrekturbogen** je Klausur (Word): Tabelle mit Aufgabe, max. BE, erreichten BE und wo Punkte fehlen, Raster für
-     den AFB III, Summe, NP bzw. Note und die Rückmeldung. Danach folgt **„Was erwartet war“**: Für jede Teilaufgabe, in
-     der Punkte fehlen, steht dort je Bewertungselement die erwartete Lösung aus dem Erwartungshorizont, die erreichten
-     BE und Ihre Randbemerkung (oder die übernommene KI-Begründung). Elemente mit voller Punktzahl erscheinen dort nicht.
-     Schalten Sie **„Im Korrekturbogen zeigen, was erwartet war“** aus, wenn noch jemand nachschreibt.
+   - **Korrekturbogen** je Klausur (Word): oben ein Kasten mit Notenpunkten bzw. Note, BE und Prozent und ein Balken
+     mit den BE je Aufgabe. Darunter die Tabelle mit Aufgabe, max. BE, erreichten BE und wo Punkte fehlen und das
+     Bewertungsraster. Dann **„Ihre Aufgaben im Einzelnen“**: je Aufgabe ein ✓ für alles Gelungene und für jedes
+     Bewertungselement mit fehlenden BE drei Angaben: „So wäre es richtig“ (aus dem Erwartungshorizont), „Ihre Antwort“
+     (wörtliches Zitat aus der Abschrift) und „Das fehlt“ (Ihre Randbemerkung oder die übernommene KI-Begründung).
+     Folgefehler sind gekennzeichnet. Am Ende stehen die Gesamtrückmeldung (Stärken, 2 Tipps), Platz für Ihre
+     Unterschrift und klein der Notenschlüssel. AFB tauchen im Bogen nicht auf, Schüler werden gesiezt.
+     Schalten Sie **„Im Korrekturbogen zeigen, was erwartet war“** aus, wenn noch jemand nachschreibt: Dann fehlt die
+     Spalte „So wäre es richtig“.
    - **Alle Korrekturbögen in einer Datei** zum Drucken
    - **Rückmeldung** je Klausur (Word)
    - **Statistik** (Word)

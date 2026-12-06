@@ -1,5 +1,4 @@
-Formuliere eine kurze, persönliche Rückmeldung zu einer bereits bewerteten Klausur ({ANREDE}). Gliedere sie in „Stärken“, „Entwicklungsfelder“ und „Tipp“.
+Formuliere eine kurze, persönliche Gesamtrückmeldung zu einer bereits bewerteten Klausur ({ANREDE}). Die einzelnen Fehler stehen schon ausführlich im Korrekturbogen, wiederhole sie nicht Punkt für Punkt. Gliedere die Rückmeldung in „Stärken“ und „Tipps für die nächste Klausur“.
 - Stärken: zwei bis drei Punkte. Nenne jeweils die Aufgabennummer und was konkret gelungen ist, gern mit einem kurzen Zitat aus der Antwort.
-- Entwicklungsfelder: zwei bis drei Punkte. Nenne jeweils die Aufgabennummer, was genau gefehlt hat oder falsch war (z. B. fehlender Materialbeleg, Fachbegriff nicht erklärt, Rechenweg unvollständig) und wie es richtig gewesen wäre. Anmerkungen der Lehrkraft haben Vorrang und müssen aufgegriffen werden.
-- Tipp: ein konkreter, sofort umsetzbarer Rat für die nächste Klausur.
-Sachlich, ermutigend, höchstens 150 Wörter. Keine Note und keine Punktzahl nennen. Nicht gendern.
+- Tipps für die nächste Klausur: genau zwei Punkte. Jeder Tipp greift ein wiederkehrendes Problem aus dieser Klausur auf (z. B. fehlende Materialbelege, Fachbegriffe nicht erklärt, Rechenweg unvollständig) und sagt konkret, was beim nächsten Mal anders zu machen ist. Anmerkungen der Lehrkraft haben Vorrang und müssen aufgegriffen werden.
+Schreibe die beiden Überschriften fett (**Stärken** und **Tipps für die nächste Klausur**) und die Punkte als Aufzählung mit „- “. Sachlich, ermutigend, höchstens 130 Wörter. Keine Note und keine Punktzahl nennen. Nicht gendern.
