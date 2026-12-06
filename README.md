@@ -214,7 +214,7 @@ geändert haben. Liegt der Anteil schlechter Noten über Ihrer Warnschwelle, ers
      mit den BE je Aufgabe. Darunter die Tabelle mit Aufgabe, max. BE, erreichten BE und wo Punkte fehlen und das
      Bewertungsraster. Dann **„Ihre Aufgaben im Einzelnen“**: je Aufgabe ein ✓ für alles Gelungene und für jedes
      Bewertungselement mit fehlenden BE drei Angaben: „So wäre es richtig“ (aus dem Erwartungshorizont), „Ihre Antwort“
-     (wörtliches Zitat aus der Abschrift) und „Das fehlt“ (Ihre Randbemerkung oder die übernommene KI-Begründung).
+     (wörtliches Zitat aus der Abschrift) und „Was fehlt oder falsch ist“ (Ihre Randbemerkung oder die übernommene KI-Begründung), dazu unter jeder Aufgabe die Aufgabenstellung.
      Folgefehler sind gekennzeichnet. Am Ende stehen die Gesamtrückmeldung (Stärken, 2 Tipps), Platz für Ihre
      Unterschrift und klein der Notenschlüssel. AFB tauchen im Bogen nicht auf, Schüler werden gesiezt.
      Jeder Bogen hat **genau 4 Seiten** (bei weniger Inhalt mit Leerseiten aufgefüllt), damit Sie die Sammeldatei

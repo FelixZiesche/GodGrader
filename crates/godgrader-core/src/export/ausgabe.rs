@@ -473,33 +473,53 @@ struct Stil {
     tabelle: u32,
     /// Längere Texte kürzen auf etwa so viele Zeichen × Faktor.
     kuerzen: Option<usize>,
+    /// Aufgabenstellung und „So wäre es richtig“ zeigen (letzte Stufe: nein).
+    voll: bool,
 }
 
 impl Stil {
-    const STUFEN: [Stil; 4] = [
+    const STUFEN: [Stil; 6] = [
         Stil {
             text: 10,
             label: 9,
             tabelle: 11,
             kuerzen: None,
+            voll: true,
         },
         Stil {
             text: 9,
             label: 8,
             tabelle: 10,
             kuerzen: None,
+            voll: true,
         },
         Stil {
             text: 9,
             label: 8,
             tabelle: 10,
             kuerzen: Some(30),
+            voll: true,
         },
         Stil {
             text: 8,
             label: 7,
             tabelle: 9,
             kuerzen: Some(16),
+            voll: true,
+        },
+        Stil {
+            text: 8,
+            label: 7,
+            tabelle: 9,
+            kuerzen: Some(10),
+            voll: true,
+        },
+        Stil {
+            text: 8,
+            label: 7,
+            tabelle: 9,
+            kuerzen: Some(10),
+            voll: false,
         },
     ];
 
@@ -585,11 +605,18 @@ fn einzelheiten(
             let beleg = stil.kurz(&b.map(|b| zitat(&b.beleg)).unwrap_or_default(), 6);
             let mut antwort = vec![Run::f("Ihre Antwort").pt(stil.label).grau(), Run::t("\n")];
             if beleg.is_empty() {
-                antwort.push(Run::k("Dazu steht in Ihrer Antwort nichts.").pt(stil.text));
+                antwort.push(
+                    Run::k(if f > 0.0 {
+                        "Teilweise erfüllt."
+                    } else {
+                        "Dazu steht in Ihrer Antwort nichts."
+                    })
+                    .pt(stil.text),
+                );
             } else {
                 antwort.push(Run::k(format!("„{beleg}“")).pt(stil.text));
             }
-            if loesungen {
+            if loesungen && stil.voll {
                 let mut erwartet = vec![
                     Run::f("So wäre es richtig").pt(stil.label).grau(),
                     Run::t("\n"),
@@ -625,7 +652,7 @@ fn einzelheiten(
             if !hinweis.is_empty() {
                 zeilen.push(vec![Zelle {
                     runs: vec![
-                        Run::f("Das fehlt: ").pt(stil.text),
+                        Run::f("Was fehlt oder falsch ist: ").pt(stil.text),
                         Run::t(hinweis).pt(stil.text),
                     ],
                     spannen: 2,
@@ -639,7 +666,7 @@ fn einzelheiten(
         }
         if erste {
             d.absatz_mit_naechstem(&[Run::k(
-                "Bei jeder Aufgabe sehen Sie, was gelungen ist (✓) und wo BE fehlen (✗): was erwartet war, was Sie geschrieben haben und was gefehlt hat.",
+                "Bei jeder Aufgabe sehen Sie, was gelungen ist (✓) und wo BE fehlen (✗): was erwartet war, was Sie geschrieben haben und was gefehlt hat oder falsch war.",
             )
             .pt(stil.text)]);
             erste = false;
@@ -650,6 +677,22 @@ fn einzelheiten(
             be_text(erreicht.min(a.max_be)),
             be_text(a.max_be)
         ));
+        // Aufgabenstellung, damit klar ist, worauf sich „A“, „B“ usw. beziehen
+        if stil.voll && !a.text.trim().is_empty() {
+            let mut runs = vec![Run::f("Aufgabe: ").pt(stil.text).grau()];
+            runs.extend(
+                md_runs(&stil.kurz(a.text.trim(), 15))
+                    .into_iter()
+                    .map(|r| r.pt(stil.text).grau()),
+            );
+            d.bloecke.push(super::docx::Block::Absatz {
+                runs,
+                ausrichtung: super::docx::Ausrichtung::Links,
+                vor: 0,
+                nach: Some(80),
+                mit_naechstem: true,
+            });
+        }
         if !gelungen.is_empty() {
             zeilen.insert(
                 0,
@@ -777,15 +820,15 @@ fn korrekturbogen_mit(
             let kommentar = b.map(|b| b.kommentar.trim()).unwrap_or("");
             let titel = ohne_afb(&e.titel);
             if f + 1e-9 < e.max_be {
-                let mut s = format!("{titel} ({}/{})", be_text(f), be_text(e.max_be));
+                let mut s = format!("{titel}: {} von {} BE", be_text(f), be_text(e.max_be));
                 if loesungen {
                     // Einzelheiten stehen ausführlich unter „Ihre Aufgaben im Einzelnen“
                 } else if !kommentar.is_empty() {
-                    s.push_str(&format!(": {kommentar}"));
+                    s.push_str(&format!(" – {kommentar}"));
                 } else if let Some(b) =
                     b.filter(|b| b.ki_be == Some(f) && !b.begruendung.trim().is_empty())
                 {
-                    s.push_str(&format!(": {}", b.begruendung.trim()));
+                    s.push_str(&format!(" – {}", b.begruendung.trim()));
                 }
                 gruende.push(s);
             } else if !kommentar.is_empty() && !loesungen {
@@ -1639,7 +1682,9 @@ mod export_tests {
         assert!(kb.contains("Korrekturbogen") && kb.contains("Edler Kranich"));
         assert!(kb.contains("Bewertungsraster Aufgabe 2"));
         assert!(kb.contains("Sie argumentieren sicher."));
-        assert!(kb.contains("Indikator (1/2)"));
+        assert!(kb.contains("Indikator: 1 von 2 BE"));
+        // Aufgabenstellung unter der Aufgabe
+        assert!(kb.contains("Aufgabe: ") && kb.contains("Nennen Sie …"));
         // Ergebniskasten: 9 von 10 BE → 14 Punkte, Note 1
         assert!(kb.contains("14 Punkte") && kb.contains("9 von 10 BE"));
         assert!(kb.contains("Ihre BE je Aufgabe"));
@@ -1650,7 +1695,9 @@ mod export_tests {
         assert!(kb.contains("1 von 2 BE"));
         assert!(kb.contains("✓ ") && kb.contains("✗ Indikator"));
         assert!(kb.contains("„Arbeitslosenquote steigt“"));
-        assert!(kb.contains("Das fehlt: ") && kb.contains("Nennen Sie die Quelle."));
+        assert!(
+            kb.contains("Was fehlt oder falsch ist: ") && kb.contains("Nennen Sie die Quelle.")
+        );
         assert!(kb.contains("Volle BE: ") && kb.contains("Aufgabe 2"));
         assert!(kb.contains("Notenschlüssel") && kb.contains("Unterschrift"));
         // Keine AFB im Korrekturbogen
@@ -1676,6 +1723,8 @@ mod export_tests {
         assert!(sammel.contains("w:lineRule=\"exact\""));
         let einzeln = docx_text(&ziel.join("Korrekturbogen_Kluger_Dachs_11.1_Klausur.docx"));
         assert_eq!(einzeln.matches("<w:pageBreakBefore/>").count(), 3);
+        // Teilpunkte ohne Zitat widersprechen sich nicht
+        assert!(einzeln.contains("Teilweise erfüllt."));
         let st = docx_text(&ziel.join("Statistik_11.1_Klausur.docx"));
         assert!(st.contains("Notenspiegel") && st.contains("über der Warnschwelle"));
         // Mit Pseudonymliste heißt das Feld „Pseudonym“
@@ -1807,6 +1856,18 @@ mod vorschau {
                 el("6-6", "Methodenkompetenz: belegt Aussagen mit Zahlen aus dem Material", "Zahlen aus M1–M6, z. B. 61 % der Cloud-Rechenleistung bei drei Anbietern (M5).", 1.0, r),
             ], true),
         ];
+        let texte = [
+            "Nennen Sie die vier Ziele des Stabilitätsgesetzes. Beurteilen Sie, inwieweit Deutschland diese Ziele 2025 erreicht hat (M1, M2).",
+            "Analysieren Sie die Fälle A–C: Bestimmen Sie die zwei betroffenen Ziele und ihre Beziehung zueinander. Begründen Sie Ihre Einschätzung.\n\n| **Fall** | **Situation** |\n| --- | --- |\n| A | Der Staat führt einen Tankrabatt ein. |\n| B | Der Exportüberschuss sinkt deutlich. |\n| C | Die Steuern auf Energie steigen. |",
+            "Berechnen Sie die Fachkräftelücke in Thüringen (M1). *(Rechenweg, Lösung)* Erklären Sie, warum es zugleich Arbeitslose und offene Stellen gibt.",
+            "Erläutern Sie an zwei Merkmalen, inwiefern KI einen *Strukturwandel* auslöst (M3).",
+            "Ordnen Sie die Maßnahmen A–C aus M4 jeweils einer Art der *Strukturpolitik* zu. Begründen Sie Ihre Zuordnung.",
+            "Erklären Sie anhand von M5, warum auf dem KI-Markt kein *vollkommener Wettbewerb* herrscht.",
+            "„Den KI-Wandel sollte der Staat dem Markt überlassen.“\n\nErörtern Sie diese Aussage mithilfe der Materialien (M1–M6).",
+        ];
+        for (a, t) in e.aufgaben.iter_mut().zip(texte) {
+            a.text = t.into();
+        }
         e.aufgaben[6].afb = vec![crate::ewh::AfbAnteil {
             afb: Afb::III,
             be: 14.0,
@@ -1962,6 +2023,19 @@ mod vorschau {
                 .unwrap();
         }
         p.freigeben("l", &e).unwrap();
+        let d = korrekturbogen(
+            &p,
+            &p.ewh().unwrap().unwrap(),
+            &p.meta().unwrap(),
+            "l",
+            "Name",
+            true,
+        )
+        .unwrap();
+        eprintln!(
+            "Lang geschätzt: {:?}",
+            super::super::seiten::seitenhoehen(&d)
+        );
         let (name, bytes) = korrekturbogen_einzeln(&p, "l").unwrap();
         std::fs::write(Path::new(&ziel).join(name), bytes).unwrap();
         exportieren(&p, Path::new(&ziel), &ExportOptionen::default()).unwrap();

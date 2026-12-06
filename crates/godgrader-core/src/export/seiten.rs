@@ -11,7 +11,7 @@ use super::docx::{
 pub const SEITENHOEHE: u32 = 16838 - 567 - 567;
 /// Davon verplanen wir höchstens so viel. Der Rest ist Reserve für
 /// Abweichungen bei Schrift und Umbruch in Word.
-pub const BUDGET: u32 = SEITENHOEHE * 92 / 100;
+pub const BUDGET: u32 = SEITENHOEHE * 90 / 100;
 /// Zuschlag auf die geschätzten Textbreiten (Prozent).
 const BREITEN_ZUSCHLAG: f64 = 1.06;
 
