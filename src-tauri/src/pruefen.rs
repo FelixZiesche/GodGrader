@@ -101,6 +101,16 @@ pub fn freigeben(
     p.pruefdaten(&klausur_id, &ewh)
 }
 
+/// Alle vollständig bestätigten Klausuren freigeben.
+#[tauri::command]
+pub fn alle_freigeben(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<godgrader_core::pruefung::AlleFreigabe> {
+    let (p, ewh) = mit_ewh(&state, &project_id)?;
+    p.alle_freigeben(&ewh)
+}
+
 #[tauri::command]
 pub fn freigabe_zuruecknehmen(
     state: State<'_, AppState>,

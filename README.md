@@ -190,6 +190,8 @@ Weitere Hilfen in der Prüfansicht:
   den vorläufigen Schnitt in NP bzw. als Note, die Notenverteilung, den Anteil unter 5 NP (bzw. Noten 5 und 6) und die
   Lösungsquote je Aufgabe. Grundlage sind die KI-Vorschläge und, wo Sie schon etwas geändert haben, Ihre BE. Der Wert
   wird nach jeder Änderung neu berechnet. Klausuren ohne vollständige Bewertung zählen noch nicht mit.
+- **Alle freigeben** gibt auf einmal alle Klausuren frei, bei denen alle Elemente bestätigt sind. Klausuren mit
+  offenen Elementen bleiben, wie sie sind, und werden in der Meldung genannt.
 - **Korrekturbogen öffnen** (nach dem Freigeben) öffnet den Korrekturbogen dieser einen Klausur in Word, zum Drucken
   oder Speichern. Fehlt noch die Rückmeldung, schreibt die KI sie vorher.
 - **Folgefehler:** Rechnet ein Schüler mit einem eigenen falschen Zwischenergebnis richtig weiter, zieht die KI den
@@ -215,6 +217,8 @@ geändert haben. Liegt der Anteil schlechter Noten über Ihrer Warnschwelle, ers
      (wörtliches Zitat aus der Abschrift) und „Das fehlt“ (Ihre Randbemerkung oder die übernommene KI-Begründung).
      Folgefehler sind gekennzeichnet. Am Ende stehen die Gesamtrückmeldung (Stärken, 2 Tipps), Platz für Ihre
      Unterschrift und klein der Notenschlüssel. AFB tauchen im Bogen nicht auf, Schüler werden gesiezt.
+     Jeder Bogen hat **genau 4 Seiten** (bei weniger Inhalt mit Leerseiten aufgefüllt), damit Sie die Sammeldatei
+     am Stück drucken können. Passt ein Bogen nicht auf 4 Seiten, setzt GodGrader ihn kleiner und kürzt lange Texte.
      Schalten Sie **„Im Korrekturbogen zeigen, was erwartet war“** aus, wenn noch jemand nachschreibt: Dann fehlt die
      Spalte „So wäre es richtig“.
    - **Alle Korrekturbögen in einer Datei** zum Drucken

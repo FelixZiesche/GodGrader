@@ -461,9 +461,82 @@ fn zitat(beleg: &str) -> String {
         .to_string()
 }
 
+/// Schriftgrößen und Kürzungen des Korrekturbogens. Passt der Bogen nicht
+/// auf 4 Seiten, wird er Stufe für Stufe kompakter.
+#[derive(Debug, Clone, Copy)]
+struct Stil {
+    /// Text in den Einzelheiten (pt).
+    text: u32,
+    /// Kleine Beschriftungen wie „Ihre Antwort“ (pt).
+    label: u32,
+    /// Tabellen „Bewertung“ und Raster (pt).
+    tabelle: u32,
+    /// Längere Texte kürzen auf etwa so viele Zeichen × Faktor.
+    kuerzen: Option<usize>,
+}
+
+impl Stil {
+    const STUFEN: [Stil; 4] = [
+        Stil {
+            text: 10,
+            label: 9,
+            tabelle: 11,
+            kuerzen: None,
+        },
+        Stil {
+            text: 9,
+            label: 8,
+            tabelle: 10,
+            kuerzen: None,
+        },
+        Stil {
+            text: 9,
+            label: 8,
+            tabelle: 10,
+            kuerzen: Some(30),
+        },
+        Stil {
+            text: 8,
+            label: 7,
+            tabelle: 9,
+            kuerzen: Some(16),
+        },
+    ];
+
+    /// Kürzt an einer Wortgrenze auf `kuerzen × faktor` Zeichen.
+    fn kurz(&self, s: &str, faktor: usize) -> String {
+        let Some(k) = self.kuerzen else {
+            return s.to_string();
+        };
+        let max = k * faktor;
+        if s.chars().count() <= max {
+            return s.to_string();
+        }
+        let schnitt: String = s.chars().take(max).collect();
+        let schnitt = match schnitt.rfind(char::is_whitespace) {
+            Some(i) if i > max / 2 => schnitt[..i].to_string(),
+            _ => schnitt,
+        };
+        format!("{} …", schnitt.trim_end_matches([',', ';', ':', ' ']))
+    }
+}
+
+fn zelle_pt(mut z: Zelle, pt: u32) -> Zelle {
+    for r in &mut z.runs {
+        r.groesse = Some(pt * 2);
+    }
+    z
+}
+
 /// Je Aufgabe: was gelungen ist (✓) und je Bewertungselement mit
 /// fehlenden BE, was erwartet war, was in der Antwort steht und was fehlt.
-fn einzelheiten(d: &mut Doc, ewh: &Erwartungshorizont, bew: &[BewertungZeile], loesungen: bool) {
+fn einzelheiten(
+    d: &mut Doc,
+    ewh: &Erwartungshorizont,
+    bew: &[BewertungZeile],
+    loesungen: bool,
+    stil: Stil,
+) {
     d.ueberschrift("Ihre Aufgaben im Einzelnen");
     let mut volle = Vec::new();
     let mut erste = true;
@@ -486,7 +559,7 @@ fn einzelheiten(d: &mut Doc, ewh: &Erwartungshorizont, bew: &[BewertungZeile], l
                 if b.is_some_and(ist_folgefehler) {
                     gelungen.push(
                         Run::k(" – Folgefehler: Sie haben mit Ihrem eigenen Ergebnis richtig weitergearbeitet. Der Fehler wurde nur einmal abgezogen.")
-                            .pt(10),
+                            .pt(stil.text),
                     );
                 }
                 continue;
@@ -496,11 +569,11 @@ fn einzelheiten(d: &mut Doc, ewh: &Erwartungshorizont, bew: &[BewertungZeile], l
             let mut kopf = vec![
                 Run::f(format!("✗ {titel}")),
                 Run::t(format!("   {} von {} BE", be_text(f), be_text(e.max_be)))
-                    .pt(10)
+                    .pt(stil.text)
                     .grau(),
             ];
             if b.is_some_and(ist_folgefehler) {
-                kopf.push(Run::k("   Folgefehler, nicht doppelt abgezogen").pt(10));
+                kopf.push(Run::k("   Folgefehler, nicht doppelt abgezogen").pt(stil.text));
             }
             zeilen.push(vec![Zelle {
                 runs: kopf,
@@ -509,19 +582,26 @@ fn einzelheiten(d: &mut Doc, ewh: &Erwartungshorizont, bew: &[BewertungZeile], l
                 ..Default::default()
             }]);
             // Erwartet | Ihre Antwort
-            let beleg = b.map(|b| zitat(&b.beleg)).unwrap_or_default();
-            let mut antwort = vec![Run::f("Ihre Antwort").pt(9).grau(), Run::t("\n")];
+            let beleg = stil.kurz(&b.map(|b| zitat(&b.beleg)).unwrap_or_default(), 6);
+            let mut antwort = vec![Run::f("Ihre Antwort").pt(stil.label).grau(), Run::t("\n")];
             if beleg.is_empty() {
-                antwort.push(Run::k("Dazu steht in Ihrer Antwort nichts.").pt(10));
+                antwort.push(Run::k("Dazu steht in Ihrer Antwort nichts.").pt(stil.text));
             } else {
-                antwort.push(Run::k(format!("„{beleg}“")).pt(10));
+                antwort.push(Run::k(format!("„{beleg}“")).pt(stil.text));
             }
             if loesungen {
-                let mut erwartet = vec![Run::f("So wäre es richtig").pt(9).grau(), Run::t("\n")];
+                let mut erwartet = vec![
+                    Run::f("So wäre es richtig").pt(stil.label).grau(),
+                    Run::t("\n"),
+                ];
                 if e.text.trim().is_empty() {
-                    erwartet.push(Run::k(titel.clone()).pt(10));
+                    erwartet.push(Run::k(titel.clone()).pt(stil.text));
                 } else {
-                    erwartet.extend(md_runs(&e.text).into_iter().map(|r| r.pt(10)));
+                    erwartet.extend(
+                        md_runs(&stil.kurz(&e.text, 10))
+                            .into_iter()
+                            .map(|r| r.pt(stil.text)),
+                    );
                 }
                 zeilen.push(vec![
                     Zelle {
@@ -541,10 +621,13 @@ fn einzelheiten(d: &mut Doc, ewh: &Erwartungshorizont, bew: &[BewertungZeile], l
                 }]);
             }
             // Was fehlt
-            let hinweis = b.map(anmerkung).unwrap_or_default();
+            let hinweis = stil.kurz(&b.map(anmerkung).unwrap_or_default(), 8);
             if !hinweis.is_empty() {
                 zeilen.push(vec![Zelle {
-                    runs: vec![Run::f("Das fehlt: ").pt(10), Run::t(hinweis).pt(10)],
+                    runs: vec![
+                        Run::f("Das fehlt: ").pt(stil.text),
+                        Run::t(hinweis).pt(stil.text),
+                    ],
                     spannen: 2,
                     ..Default::default()
                 }]);
@@ -558,7 +641,7 @@ fn einzelheiten(d: &mut Doc, ewh: &Erwartungshorizont, bew: &[BewertungZeile], l
             d.absatz_mit_naechstem(&[Run::k(
                 "Bei jeder Aufgabe sehen Sie, was gelungen ist (✓) und wo BE fehlen (✗): was erwartet war, was Sie geschrieben haben und was gefehlt hat.",
             )
-            .pt(10)]);
+            .pt(stil.text)]);
             erste = false;
         }
         d.ueberschrift(&format!(
@@ -625,11 +708,17 @@ fn notenschluessel_fuss(d: &mut Doc, ewh: &Erwartungshorizont) {
             Run::t(teile.join(" · ")).pt(8).grau(),
         ],
         super::docx::Ausrichtung::Links,
-        240,
+        100,
         Some(0),
     );
 }
 
+/// Seiten je Korrekturbogen: Jeder Bogen hat genau so viele Seiten (mit
+/// Leerseiten aufgefüllt), damit alle Bögen am Stück gedruckt werden können.
+pub const BOGEN_SEITEN: usize = 4;
+
+/// Korrekturbogen mit fester Seitenaufteilung auf genau 4 Seiten. Passt der
+/// Inhalt nicht, wird er kompakter gesetzt und lange Texte gekürzt.
 pub fn korrekturbogen(
     p: &Projekt,
     ewh: &Erwartungshorizont,
@@ -637,6 +726,29 @@ pub fn korrekturbogen(
     kid: &str,
     label: &str,
     loesungen: bool,
+) -> Result<Doc> {
+    let mut letzter = None;
+    for stil in Stil::STUFEN {
+        let mut d = korrekturbogen_mit(p, ewh, meta, kid, label, loesungen, stil)?;
+        let n = super::seiten::fest_aufteilen(&mut d, BOGEN_SEITEN);
+        if n <= BOGEN_SEITEN {
+            return Ok(d);
+        }
+        letzter = Some(d);
+    }
+    // Auch kompakt zu lang: auf 8 Seiten aufgefüllt
+    Ok(letzter.expect("mindestens eine Stufe"))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn korrekturbogen_mit(
+    p: &Projekt,
+    ewh: &Erwartungshorizont,
+    meta: &ProjektMeta,
+    kid: &str,
+    label: &str,
+    loesungen: bool,
+    stil: Stil,
 ) -> Result<Doc> {
     let k = p.klausur(kid)?;
     let bew = p.bewertungen(kid)?;
@@ -685,12 +797,16 @@ pub fn korrekturbogen(
         } else {
             gruende.join("\n")
         };
-        zeilen.push(vec![
-            Zelle::t(a.nr.clone()).mitte(),
-            Zelle::t(be_text(a.max_be)).mitte(),
-            Zelle::f(be_text(z.je_aufgabe[ai])).mitte(),
-            Zelle::t(text),
-        ]);
+        zeilen.push(
+            [
+                Zelle::t(a.nr.clone()).mitte(),
+                Zelle::t(be_text(a.max_be)).mitte(),
+                Zelle::f(be_text(z.je_aufgabe[ai])).mitte(),
+                Zelle::t(text),
+            ]
+            .map(|z| zelle_pt(z, stil.tabelle))
+            .to_vec(),
+        );
     }
     zeilen.push(vec![
         Zelle::f("Σ").mitte(),
@@ -730,11 +846,13 @@ pub fn korrekturbogen(
                     .find(|b| b.element_id == e.id)
                     .and_then(|b| b.final_be)
                     .unwrap_or(0.0);
-                vec![
+                [
                     Zelle::t(ohne_afb(&e.titel)),
                     Zelle::t(be_text(e.max_be)).mitte(),
                     Zelle::f(be_text(f)).mitte(),
                 ]
+                .map(|z| zelle_pt(z, stil.tabelle))
+                .to_vec()
             })
             .collect();
         d.tabelle(&Tabelle {
@@ -749,7 +867,7 @@ pub fn korrekturbogen(
         });
     }
 
-    einzelheiten(&mut d, ewh, &bew, loesungen);
+    einzelheiten(&mut d, ewh, &bew, loesungen, stil);
 
     // Gesamtrückmeldung: Stärken und Tipps für die nächste Klausur
     if let Some(f) = p.feedback(kid)?.filter(|f| !f.text.trim().is_empty()) {
@@ -758,14 +876,16 @@ pub fn korrekturbogen(
     }
 
     // Platz für die Unterschrift der Lehrkraft
-    d.absatz_mit(
-        &[Run::t(
+    // Unterschrift und Notenschlüssel bleiben zusammen
+    d.bloecke.push(super::docx::Block::Absatz {
+        runs: vec![Run::t(
             "Datum, Unterschrift: ________________________________",
         )],
-        super::docx::Ausrichtung::Rechts,
-        480,
-        None,
-    );
+        ausrichtung: super::docx::Ausrichtung::Rechts,
+        vor: 300,
+        nach: None,
+        mit_naechstem: true,
+    });
     notenschluessel_fuss(&mut d, ewh);
     Ok(d)
 }
@@ -1306,7 +1426,8 @@ pub fn exportieren(p: &Projekt, ordner: &Path, opt: &ExportOptionen) -> Result<E
                 )?;
             }
             if i > 0 {
-                sammel.seitenumbruch();
+                // Jeder Bogen hat genau 4 Seiten: der nächste beginnt auf einer neuen Seite
+                sammel.seitenanfang();
             }
             sammel.anhaengen(d);
         }
@@ -1549,7 +1670,12 @@ mod export_tests {
         assert!(!kb.contains("So wäre es richtig") && !kb.contains("Lösung zu "));
         assert!(kb.contains("„Arbeitslosenquote steigt“"));
         let sammel = docx_text(&ziel.join("Korrekturboegen_11.1_Klausur.docx"));
-        assert!(sammel.contains("Kluger Dachs") && sammel.contains("w:type=\"page\""));
+        assert!(sammel.contains("Kluger Dachs"));
+        // Jeder Bogen genau 4 Seiten: 2 Bögen = 8 Seiten = 7 Seitenanfänge
+        assert_eq!(sammel.matches("<w:pageBreakBefore/>").count(), 7);
+        assert!(sammel.contains("w:lineRule=\"exact\""));
+        let einzeln = docx_text(&ziel.join("Korrekturbogen_Kluger_Dachs_11.1_Klausur.docx"));
+        assert_eq!(einzeln.matches("<w:pageBreakBefore/>").count(), 3);
         let st = docx_text(&ziel.join("Statistik_11.1_Klausur.docx"));
         assert!(st.contains("Notenspiegel") && st.contains("über der Warnschwelle"));
         // Mit Pseudonymliste heißt das Feld „Pseudonym“
@@ -1801,7 +1927,43 @@ mod vorschau {
             false,
         )
         .unwrap();
+        let d = korrekturbogen(
+            &p,
+            &p.ewh().unwrap().unwrap(),
+            &p.meta().unwrap(),
+            "h",
+            "Name",
+            true,
+        )
+        .unwrap();
+        eprintln!(
+            "Helena geschätzt: {:?} von {}",
+            super::super::seiten::seitenhoehen(&d),
+            super::super::seiten::SEITENHOEHE
+        );
         let (name, bytes) = korrekturbogen_einzeln(&p, "h").unwrap();
         std::fs::write(Path::new(&ziel).join(name), bytes).unwrap();
+        // Sehr lange Klausur: überall Punkte verloren, lange Zitate und Hinweise
+        p.conn()
+            .execute(
+                "INSERT INTO klausuren (id, bezeichnung) VALUES ('l', 'Lang')",
+                [],
+            )
+            .unwrap();
+        let zitat_lang = "Der Staat muss eingreifen, weil der Markt das allein nicht schafft und die Menschen sonst keine Arbeit finden, außerdem steigen die Preise immer weiter und niemand kann sich mehr etwas leisten";
+        let hinweis_lang = "Sie beschreiben das Problem nur allgemein. Nennen Sie den Fachbegriff, erklären Sie den Zusammenhang Schritt für Schritt und belegen Sie Ihre Aussage mit mindestens einer konkreten Zahl aus dem Material.";
+        for (eid, _, _, _, _, _) in werte {
+            p.be_setzen("l", &e, eid, 0.0, true).unwrap();
+            p.conn()
+                .execute(
+                    "UPDATE bewertungen SET ki_be = 0, beleg = ?1, kommentar = ?2 WHERE klausur_id = 'l' AND element_id = ?3",
+                    rusqlite::params![zitat_lang, hinweis_lang, eid],
+                )
+                .unwrap();
+        }
+        p.freigeben("l", &e).unwrap();
+        let (name, bytes) = korrekturbogen_einzeln(&p, "l").unwrap();
+        std::fs::write(Path::new(&ziel).join(name), bytes).unwrap();
+        exportieren(&p, Path::new(&ziel), &ExportOptionen::default()).unwrap();
     }
 }
