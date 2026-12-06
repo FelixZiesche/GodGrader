@@ -36,6 +36,8 @@ pub struct Run {
     pub kursiv: bool,
     /// Halbpunkte; `None` = 11 pt.
     pub groesse: Option<u32>,
+    /// Schriftfarbe als Hex, z. B. `595959`; `None` = schwarz.
+    pub farbe: Option<String>,
 }
 
 impl Run {
@@ -59,6 +61,15 @@ impl Run {
             ..Default::default()
         }
     }
+    /// Schriftgröße in Punkt (fest, keine Formatvorlagen).
+    pub fn pt(mut self, pt: u32) -> Self {
+        self.groesse = Some(pt * 2);
+        self
+    }
+    pub fn grau(mut self) -> Self {
+        self.farbe = Some("595959".into());
+        self
+    }
 
     fn xml(&self) -> String {
         let mut rpr = String::new();
@@ -70,6 +81,9 @@ impl Run {
         }
         if let Some(g) = self.groesse {
             rpr.push_str(&format!("<w:sz w:val=\"{g}\"/><w:szCs w:val=\"{g}\"/>"));
+        }
+        if let Some(f) = &self.farbe {
+            rpr.push_str(&format!("<w:color w:val=\"{f}\"/>"));
         }
         let rpr = if rpr.is_empty() {
             String::new()

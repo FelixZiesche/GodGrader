@@ -96,8 +96,8 @@
   </div>
   <div class="feld">
     <span>Stufe</span>
-    <label class="zeile"><input type="radio" bind:group={form.stufe} value="oberstufe" /> Oberstufe (Notenpunkte 0–15, Anrede „Sie“)</label>
-    <label class="zeile"><input type="radio" bind:group={form.stufe} value="sek1" /> Sek I (Noten 1–6, Anrede „du“)</label>
+    <label class="zeile"><input type="radio" bind:group={form.stufe} value="oberstufe" /> Oberstufe (Notenpunkte 0–15)</label>
+    <label class="zeile"><input type="radio" bind:group={form.stufe} value="sek1" /> Sek I (Noten 1–6)</label>
   </div>
   <label class="feld zeile"><input type="checkbox" bind:checked={form.halbe_be} /> halbe BE erlaubt</label>
   <label class="feld zeile"><input type="checkbox" bind:checked={form.schwaerzen} /> Bereiche (z. B. Namenszeile) vor dem Senden schwärzen</label>

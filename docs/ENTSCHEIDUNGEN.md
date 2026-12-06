@@ -103,7 +103,7 @@ Kleinere Entscheidungen, die während der Entwicklung getroffen wurden. Neueste 
 
 | Thema | Entscheidung | Begründung |
 |---|---|---|
-| Feedback | Slot 3, nur für freigegebene Klausuren. Das Modell bekommt Stufe, Erwartungshorizont der Aufgaben, finale BE mit Begründungen und die (ggf. korrigierte) Abschrift, aber weder Bilder noch Name oder Pseudonym. Oberstufe „Sie“, Sek I „du“. Der Text ist frei bearbeitbar; „Neu erzeugen“ fragt vorher, weil eigene Änderungen verloren gehen. Kosten werden im Projekt verbucht, das Budget gilt. | Auftrag 4.6. |
+| Feedback | Slot 3, nur für freigegebene Klausuren. Das Modell bekommt Stufe, Erwartungshorizont der Aufgaben, finale BE mit Begründungen und die (ggf. korrigierte) Abschrift, aber weder Bilder noch Name oder Pseudonym. Schüler werden immer gesiezt, auch in der Sek I (Felix, 2026-12-06). Der Text ist frei bearbeitbar; „Neu erzeugen“ fragt vorher, weil eigene Änderungen verloren gehen. Kosten werden im Projekt verbucht, das Budget gilt. | Auftrag 4.6. |
 | Nur Freigegebenes | Notenliste, Korrekturbögen, Rückmeldungen und Statistik enthalten nur freigegebene Klausuren und nur die finalen BE. Fehlende werden in der App und im Exportbericht genannt. | „Keine Note ohne meine Freigabe exportieren.“ |
 | Kurzbegründung | Im Korrekturbogen steht die Begründung der KI nur, wenn die finale BE dem KI-Vorschlag entspricht. Hat die Lehrkraft geändert, bleibt das Feld leer. | Sonst stünde eine Begründung neben einer Punktzahl, zu der sie nicht passt. |
 | Bewertungsraster | Aufgaben im AFB III bekommen im Korrekturbogen das ausgefüllte Raster (Element, max. BE, erreichte BE). | Auftrag. |

@@ -179,39 +179,6 @@ fn kopf(
     });
 }
 
-fn ergebnis_text(ewh: &Erwartungshorizont, z: &KlausurZeile) -> Vec<Run> {
-    let mut r = vec![
-        Run::f("Gesamt: "),
-        Run::t(format!(
-            "{} von {} BE ({})",
-            be_text(z.summe),
-            be_text(ewh.gesamt_be()),
-            prozent(z.prozent)
-        )),
-        Run::t("\t"),
-    ];
-    match ewh.stufe {
-        Stufe::Oberstufe => {
-            r.push(Run::f("Notenpunkte: "));
-            r.push(Run::t(format!(
-                "{}{}",
-                z.punkte
-                    .map(|p| p.to_string())
-                    .unwrap_or_else(|| "–".into()),
-                z.note
-                    .as_ref()
-                    .map(|n| format!(" ({n})"))
-                    .unwrap_or_default()
-            )));
-        }
-        Stufe::Sek1 => {
-            r.push(Run::f("Note: "));
-            r.push(Run::t(z.note.clone().unwrap_or_else(|| "–".into())));
-        }
-    }
-    r
-}
-
 /// Korrekturbogen einer Klausur.
 /// Markdown aus dem Erwartungshorizont als Word-Text: fett und kursiv,
 /// Aufzählungen mit „•“, Tabellenzeilen mit „ · “ zwischen den Zellen.
@@ -298,77 +265,175 @@ fn md_inline(s: &str) -> Vec<Run> {
     aus
 }
 
-/// Für die Schüler: Was in den Teilaufgaben mit fehlenden Punkten erwartet
-/// war, je Bewertungselement mit BE und Anmerkung.
-fn erwartungen(d: &mut Doc, ewh: &Erwartungshorizont, bew: &[BewertungZeile]) {
-    let mut erste = true;
-    for a in &ewh.aufgaben {
-        let mut zeilen = Vec::new();
-        let mut erreicht = 0.0;
-        for e in &a.elemente {
-            let b = bew.iter().find(|b| b.element_id == e.id);
-            let f = b.and_then(|b| b.final_be).unwrap_or(0.0);
-            erreicht += f;
-            if f + 1e-9 >= e.max_be {
-                continue;
-            }
-            let anmerkung = b.map(anmerkung).unwrap_or_default();
-            let mut kriterium = vec![Run::f(e.titel.trim())];
-            kriterium.push(Run::t(format!(
-                "\n{} von {} BE",
-                be_text(f),
-                be_text(e.max_be)
-            )));
-            let erwartet = if e.text.trim().is_empty() {
-                vec![Run::k("siehe Kriterium")]
-            } else {
-                md_runs(&e.text)
-            };
-            zeilen.push(vec![
-                Zelle {
-                    runs: kriterium,
-                    ..Default::default()
-                },
-                Zelle {
-                    runs: erwartet,
-                    ..Default::default()
-                },
-                Zelle::t(anmerkung),
-            ]);
+/// Titel ohne AFB-Angaben: Der Korrekturbogen nennt keine
+/// Anforderungsbereiche (Felix). Entfernt „(AFB II)“, „AFB III:“ u. Ä.
+fn ohne_afb(titel: &str) -> String {
+    let mut s = titel.trim().to_string();
+    // Klammern mit „AFB“ darin
+    let mut ab = 0;
+    while let Some(start) = s[ab..].find('(').map(|i| ab + i) {
+        let Some(ende) = s[start..].find(')').map(|e| start + e) else {
+            break;
+        };
+        if s[start..ende].contains("AFB") {
+            s.replace_range(start..=ende, "");
+            ab = start;
+        } else {
+            ab = ende + 1;
         }
-        if zeilen.is_empty() {
-            continue;
-        }
-        if erste {
-            d.ueberschrift("Was erwartet war");
-            d.absatz_mit_naechstem(&[Run::k(
-                "Hier steht bei jeder Teilaufgabe, in der Punkte fehlen, was der Erwartungshorizont vorsieht.",
-            )]);
-            erste = false;
-        }
-        d.ueberschrift(&format!(
-            "Aufgabe {} ({} von {} BE)",
-            a.nr,
-            be_text(erreicht.min(a.max_be)),
-            be_text(a.max_be)
-        ));
-        let b_krit = 2500;
-        let b_anm = 2400;
-        d.tabelle(&Tabelle {
-            breiten: vec![b_krit, BREITE - b_krit - b_anm, b_anm],
-            kopf: vec![
-                Zelle::t("Kriterium"),
-                Zelle::t("Erwartet"),
-                Zelle::t("Anmerkung"),
-            ],
-            zeilen,
-            ..Default::default()
-        });
     }
+    // „AFB II:“ / „AFB II –“ am Anfang
+    if let Some(rest) = s.strip_prefix("AFB") {
+        let rest = rest.trim_start_matches([' ', 'I', 'V']);
+        let rest = rest.trim_start_matches([':', '–', '-', ' ']);
+        if !rest.is_empty() {
+            s = rest.to_string();
+        }
+    }
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    s.trim_end_matches([':', '–', '-', ' ']).to_string()
 }
 
-/// Randbemerkung der Lehrkraft, sonst die KI-Begründung, wenn die
-/// Lehrkraft den KI-Vorschlag übernommen hat.
+/// Ergebniskasten oben: Notenpunkte und Note groß, BE und Prozent,
+/// darunter ein Balken mit den BE je Aufgabe.
+fn ergebnis_kasten(d: &mut Doc, ewh: &Erwartungshorizont, z: &KlausurZeile) {
+    let (gross, klein) = match ewh.stufe {
+        Stufe::Oberstufe => (
+            z.punkte
+                .map(|p| format!("{p} {}", if p == 1 { "Punkt" } else { "Punkte" }))
+                .unwrap_or_else(|| "–".into()),
+            z.note
+                .as_ref()
+                .map(|n| format!("Note {}", n.replace('-', "−")))
+                .unwrap_or_default(),
+        ),
+        Stufe::Sek1 => (
+            format!("Note {}", z.note.clone().unwrap_or_else(|| "–".into())),
+            String::new(),
+        ),
+    };
+    let mut links = vec![Run::f(gross).pt(22)];
+    if !klein.is_empty() {
+        links.push(Run::t("\n"));
+        links.push(Run::t(klein).pt(12));
+    }
+    let rechts = vec![
+        Run::f(format!(
+            "{} von {} BE",
+            be_text(z.summe),
+            be_text(ewh.gesamt_be())
+        ))
+        .pt(14),
+        Run::t("\n"),
+        Run::t(format!(
+            "{} der möglichen Bewertungseinheiten",
+            prozent(z.prozent)
+        ))
+        .pt(10)
+        .grau(),
+    ];
+    let b_links = 3600;
+    d.tabelle(&Tabelle {
+        breiten: vec![b_links, BREITE - b_links],
+        zeilen: vec![vec![
+            Zelle {
+                runs: links,
+                farbe: Some("F2F2F2".into()),
+                ..Default::default()
+            }
+            .mitte(),
+            Zelle {
+                runs: rechts,
+                ..Default::default()
+            },
+        ]],
+        ..Default::default()
+    });
+    balken(d, ewh, z);
+}
+
+/// Balken aus Tabellenzellen: je Aufgabe ein Abschnitt, so breit wie ihre
+/// BE, dunkel gefüllt bis zu den erreichten BE.
+fn balken(d: &mut Doc, ewh: &Erwartungshorizont, z: &KlausurZeile) {
+    let n = ewh.aufgaben.len();
+    if n == 0 {
+        return;
+    }
+    let luecke: u32 = 60;
+    let platz = BREITE - luecke * (n as u32 - 1);
+    let gesamt = ewh.gesamt_be().max(1e-9);
+    // Mindestbreite, damit „1a“ und „2/2“ lesbar bleiben
+    let min = (platz / n as u32).min(760) as f64;
+    let roh: Vec<f64> = ewh
+        .aufgaben
+        .iter()
+        .map(|a| (a.max_be / gesamt * platz as f64).max(min))
+        .collect();
+    let faktor = platz as f64 / roh.iter().sum::<f64>();
+    let mut breiten = Vec::new();
+    let mut kopf = Vec::new();
+    let mut fuell = Vec::new();
+    for (i, a) in ewh.aufgaben.iter().enumerate() {
+        if i > 0 {
+            breiten.push(luecke);
+            kopf.push(Zelle::t(""));
+            fuell.push(Zelle::t(""));
+        }
+        let w = (roh[i] * faktor).round() as u32;
+        let erreicht = z.je_aufgabe.get(i).copied().unwrap_or(0.0);
+        let anteil = if a.max_be > 0.0 {
+            (erreicht / a.max_be).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let voll = (w as f64 * anteil).round() as u32;
+        let mut teile = vec![];
+        if voll > 0 {
+            teile.push((voll, "404040"));
+        }
+        if w - voll > 0 {
+            teile.push((w - voll, "D9D9D9"));
+        }
+        for (b, f) in &teile {
+            breiten.push(*b);
+            fuell.push(Zelle {
+                runs: vec![Run::t(" ").pt(6)],
+                farbe: Some((*f).into()),
+                ..Default::default()
+            });
+        }
+        kopf.push(
+            Zelle {
+                runs: vec![
+                    Run::f(format!("{} ", a.nr)).pt(9),
+                    Run::t(format!("{}/{}", be_text(erreicht), be_text(a.max_be)))
+                        .pt(9)
+                        .grau(),
+                ],
+                spannen: teile.len() as u32,
+                ..Default::default()
+            }
+            .mitte(),
+        );
+    }
+    d.absatz_mit(
+        &[Run::f("Ihre BE je Aufgabe").pt(9).grau()],
+        super::docx::Ausrichtung::Links,
+        100,
+        Some(20),
+    );
+    d.tabelle(&Tabelle {
+        breiten,
+        zeilen: vec![kopf, fuell],
+        ohne_linien: true,
+        eng: true,
+        ..Default::default()
+    });
+}
+
+/// Hinweis an den Schüler zu einem Element: Randbemerkung der Lehrkraft,
+/// sonst die KI-Begründung, wenn die Lehrkraft den KI-Vorschlag
+/// übernommen hat.
 fn anmerkung(b: &BewertungZeile) -> String {
     let k = b.kommentar.trim();
     if !k.is_empty() {
@@ -378,6 +443,191 @@ fn anmerkung(b: &BewertungZeile) -> String {
         return b.begruendung.trim().to_string();
     }
     String::new()
+}
+
+/// Folgefehler laut KI-Begründung oder Randbemerkung.
+fn ist_folgefehler(b: &BewertungZeile) -> bool {
+    let k = b.kommentar.to_lowercase();
+    let g = b.begruendung.trim_start().to_lowercase();
+    k.contains("folgefehler") || (b.ki_be == b.final_be && g.starts_with("folgefehler"))
+}
+
+/// Zitat aus der Abschrift ohne doppelte Anführungszeichen.
+fn zitat(beleg: &str) -> String {
+    beleg
+        .trim()
+        .trim_matches(['"', '„', '“', '”', '\''])
+        .trim()
+        .to_string()
+}
+
+/// Je Aufgabe: was gelungen ist (✓) und je Bewertungselement mit
+/// fehlenden BE, was erwartet war, was in der Antwort steht und was fehlt.
+fn einzelheiten(d: &mut Doc, ewh: &Erwartungshorizont, bew: &[BewertungZeile], loesungen: bool) {
+    d.ueberschrift("Ihre Aufgaben im Einzelnen");
+    let mut volle = Vec::new();
+    let mut erste = true;
+    for a in &ewh.aufgaben {
+        let mut gelungen: Vec<Run> = Vec::new();
+        let mut zeilen: Vec<Vec<Zelle>> = Vec::new();
+        let mut erreicht = 0.0;
+        let mut fehlt = false;
+        for e in &a.elemente {
+            let b = bew.iter().find(|b| b.element_id == e.id);
+            let f = b.and_then(|b| b.final_be).unwrap_or(0.0);
+            erreicht += f;
+            let titel = ohne_afb(&e.titel);
+            if f + 1e-9 >= e.max_be {
+                if !gelungen.is_empty() {
+                    gelungen.push(Run::t("\n"));
+                }
+                gelungen.push(Run::f("✓ "));
+                gelungen.push(Run::t(titel));
+                if b.is_some_and(ist_folgefehler) {
+                    gelungen.push(
+                        Run::k(" – Folgefehler: Sie haben mit Ihrem eigenen Ergebnis richtig weitergearbeitet. Der Fehler wurde nur einmal abgezogen.")
+                            .pt(10),
+                    );
+                }
+                continue;
+            }
+            fehlt = true;
+            // Kopfzeile des Elements
+            let mut kopf = vec![
+                Run::f(format!("✗ {titel}")),
+                Run::t(format!("   {} von {} BE", be_text(f), be_text(e.max_be)))
+                    .pt(10)
+                    .grau(),
+            ];
+            if b.is_some_and(ist_folgefehler) {
+                kopf.push(Run::k("   Folgefehler, nicht doppelt abgezogen").pt(10));
+            }
+            zeilen.push(vec![Zelle {
+                runs: kopf,
+                farbe: Some("F2F2F2".into()),
+                spannen: 2,
+                ..Default::default()
+            }]);
+            // Erwartet | Ihre Antwort
+            let beleg = b.map(|b| zitat(&b.beleg)).unwrap_or_default();
+            let mut antwort = vec![Run::f("Ihre Antwort").pt(9).grau(), Run::t("\n")];
+            if beleg.is_empty() {
+                antwort.push(Run::k("Dazu steht in Ihrer Antwort nichts.").pt(10));
+            } else {
+                antwort.push(Run::k(format!("„{beleg}“")).pt(10));
+            }
+            if loesungen {
+                let mut erwartet = vec![Run::f("So wäre es richtig").pt(9).grau(), Run::t("\n")];
+                if e.text.trim().is_empty() {
+                    erwartet.push(Run::k(titel.clone()).pt(10));
+                } else {
+                    erwartet.extend(md_runs(&e.text).into_iter().map(|r| r.pt(10)));
+                }
+                zeilen.push(vec![
+                    Zelle {
+                        runs: erwartet,
+                        ..Default::default()
+                    },
+                    Zelle {
+                        runs: antwort,
+                        ..Default::default()
+                    },
+                ]);
+            } else {
+                zeilen.push(vec![Zelle {
+                    runs: antwort,
+                    spannen: 2,
+                    ..Default::default()
+                }]);
+            }
+            // Was fehlt
+            let hinweis = b.map(anmerkung).unwrap_or_default();
+            if !hinweis.is_empty() {
+                zeilen.push(vec![Zelle {
+                    runs: vec![Run::f("Das fehlt: ").pt(10), Run::t(hinweis).pt(10)],
+                    spannen: 2,
+                    ..Default::default()
+                }]);
+            }
+        }
+        if !fehlt {
+            volle.push(a.nr.clone());
+            continue;
+        }
+        if erste {
+            d.absatz_mit_naechstem(&[Run::k(
+                "Bei jeder Aufgabe sehen Sie, was gelungen ist (✓) und wo BE fehlen (✗): was erwartet war, was Sie geschrieben haben und was gefehlt hat.",
+            )
+            .pt(10)]);
+            erste = false;
+        }
+        d.ueberschrift(&format!(
+            "Aufgabe {} · {} von {} BE",
+            a.nr,
+            be_text(erreicht.min(a.max_be)),
+            be_text(a.max_be)
+        ));
+        if !gelungen.is_empty() {
+            zeilen.insert(
+                0,
+                vec![Zelle {
+                    runs: gelungen,
+                    spannen: 2,
+                    ..Default::default()
+                }],
+            );
+        }
+        d.tabelle(&Tabelle {
+            breiten: vec![BREITE / 2, BREITE - BREITE / 2],
+            zeilen,
+            ..Default::default()
+        });
+    }
+    if !volle.is_empty() {
+        let liste = volle.join(", ");
+        d.absatz_mit(
+            &[
+                Run::f("✓ Volle BE: "),
+                Run::t(format!(
+                    "{} {liste}",
+                    if volle.len() == 1 {
+                        "Aufgabe"
+                    } else {
+                        "Aufgaben"
+                    }
+                )),
+            ],
+            super::docx::Ausrichtung::Links,
+            120,
+            None,
+        );
+    }
+}
+
+/// Notenschlüssel klein als Fußzeile.
+fn notenschluessel_fuss(d: &mut Doc, ewh: &Erwartungshorizont) {
+    let s = ewh.notenschluessel_oder_berechnet();
+    let teile: Vec<String> = s
+        .stufen
+        .iter()
+        .map(|st| match st.punkte {
+            Some(p) => format!("{p} ab {}", be_text(st.ab_be)),
+            None => format!("{} ab {}", st.note, be_text(st.ab_be)),
+        })
+        .collect();
+    let art = match ewh.stufe {
+        Stufe::Oberstufe => "Notenschlüssel (Punkte ab BE): ",
+        Stufe::Sek1 => "Notenschlüssel (Note ab BE): ",
+    };
+    d.absatz_mit(
+        &[
+            Run::f(art).pt(8).grau(),
+            Run::t(teile.join(" · ")).pt(8).grau(),
+        ],
+        super::docx::Ausrichtung::Links,
+        240,
+        Some(0),
+    );
 }
 
 pub fn korrekturbogen(
@@ -401,6 +651,8 @@ pub fn korrekturbogen(
         Some(&k.bezeichnung),
     );
 
+    ergebnis_kasten(&mut d, ewh, &z);
+
     d.ueberschrift("Bewertung");
     let b_auf = 1150;
     let b_be = 1350;
@@ -411,28 +663,25 @@ pub fn korrekturbogen(
             let b = bew.iter().find(|b| b.element_id == e.id);
             let f = b.and_then(|b| b.final_be).unwrap_or(0.0);
             let kommentar = b.map(|b| b.kommentar.trim()).unwrap_or("");
+            let titel = ohne_afb(&e.titel);
             if f + 1e-9 < e.max_be {
-                let mut s = format!("{} ({}/{})", e.titel.trim(), be_text(f), be_text(e.max_be));
+                let mut s = format!("{titel} ({}/{})", be_text(f), be_text(e.max_be));
                 if loesungen {
-                    // Begründung und Lösung stehen ausführlich unter „Was erwartet war“
+                    // Einzelheiten stehen ausführlich unter „Ihre Aufgaben im Einzelnen“
                 } else if !kommentar.is_empty() {
-                    // Randbemerkung der Lehrkraft geht vor
                     s.push_str(&format!(": {kommentar}"));
                 } else if let Some(b) =
-                    // KI-Begründung nur, wenn die Lehrkraft den Vorschlag übernommen hat
-                    b.filter(|b| {
-                        b.ki_be == Some(f) && !b.begruendung.trim().is_empty()
-                    })
+                    b.filter(|b| b.ki_be == Some(f) && !b.begruendung.trim().is_empty())
                 {
                     s.push_str(&format!(": {}", b.begruendung.trim()));
                 }
                 gruende.push(s);
             } else if !kommentar.is_empty() && !loesungen {
-                gruende.push(format!("{}: {kommentar}", e.titel.trim()));
+                gruende.push(format!("{titel}: {kommentar}"));
             }
         }
         let text = if gruende.is_empty() {
-            "vollständig".to_string()
+            "✓ vollständig".to_string()
         } else {
             gruende.join("\n")
         };
@@ -465,7 +714,7 @@ pub fn korrekturbogen(
         ..Default::default()
     });
 
-    // Ausgefülltes Bewertungsraster der AFB-III-Aufgabe(n)
+    // Ausgefülltes Bewertungsraster
     for a in ewh
         .aufgaben
         .iter()
@@ -482,7 +731,7 @@ pub fn korrekturbogen(
                     .and_then(|b| b.final_be)
                     .unwrap_or(0.0);
                 vec![
-                    Zelle::t(e.titel.clone()),
+                    Zelle::t(ohne_afb(&e.titel)),
                     Zelle::t(be_text(e.max_be)).mitte(),
                     Zelle::f(be_text(f)).mitte(),
                 ]
@@ -500,22 +749,24 @@ pub fn korrekturbogen(
         });
     }
 
-    d.absatz_mit(
-        &ergebnis_text(ewh, &z),
-        super::docx::Ausrichtung::Links,
-        160,
-        None,
-    );
+    einzelheiten(&mut d, ewh, &bew, loesungen);
 
-    // Persönliche Rückmeldung gleich unter das Ergebnis, die Einzelheiten danach
+    // Gesamtrückmeldung: Stärken und Tipps für die nächste Klausur
     if let Some(f) = p.feedback(kid)?.filter(|f| !f.text.trim().is_empty()) {
-        d.ueberschrift("Rückmeldung");
+        d.ueberschrift("Gesamtrückmeldung");
         d.absatz(&md_runs(f.text.trim()));
     }
 
-    if loesungen {
-        erwartungen(&mut d, ewh, &bew);
-    }
+    // Platz für die Unterschrift der Lehrkraft
+    d.absatz_mit(
+        &[Run::t(
+            "Datum, Unterschrift: ________________________________",
+        )],
+        super::docx::Ausrichtung::Rechts,
+        480,
+        None,
+    );
+    notenschluessel_fuss(&mut d, ewh);
     Ok(d)
 }
 
@@ -1155,6 +1406,42 @@ mod export_tests {
     }
 
     #[test]
+    fn afb_aus_titeln_entfernen() {
+        assert_eq!(
+            ohne_afb("klärt die Fachbegriffe (AFB II)"),
+            "klärt die Fachbegriffe"
+        );
+        assert_eq!(ohne_afb("AFB III: Fazit"), "Fazit");
+        assert_eq!(ohne_afb("Fall A (2 Punkte) (AFB I)"), "Fall A (2 Punkte)");
+        assert_eq!(ohne_afb("Ziele"), "Ziele");
+    }
+
+    #[test]
+    fn folgefehler_erkennen() {
+        let mut b = BewertungZeile {
+            element_id: "2-1".into(),
+            aufgabe: "2".into(),
+            max_be: 1.0,
+            ki_be: Some(1.0),
+            begruendung: "Folgefehler: mit 42 richtig weitergerechnet.".into(),
+            beleg: String::new(),
+            sicherheit: "hoch".into(),
+            unsicher: false,
+            zweit_be: None,
+            zweit_begruendung: None,
+            final_be: Some(1.0),
+            bestaetigt: true,
+            kommentar: String::new(),
+        };
+        assert!(ist_folgefehler(&b));
+        b.final_be = Some(0.0);
+        assert!(!ist_folgefehler(&b));
+        b.kommentar = "Folgefehler aus 2a".into();
+        assert!(ist_folgefehler(&b));
+        assert_eq!(zitat("  „Markt“ "), "Markt");
+    }
+
+    #[test]
     fn markdown_aus_dem_erwartungshorizont() {
         let r = md_runs("**Ziel:** hoher *Beschäftigungsstand*\n- Quote 3 * 4\n| A | B |\n|---|---|\n| x | y |<br>Ende");
         let text: String = r.iter().map(|r| r.text.as_str()).collect();
@@ -1192,6 +1479,13 @@ mod export_tests {
         let p = super::super::testdaten::projekt(dir.path());
         p.feedback_speichern("k1", "Sie argumentieren sicher.", false)
             .unwrap();
+        p.conn()
+            .execute(
+                "UPDATE bewertungen SET beleg = '\"Arbeitslosenquote steigt\"', kommentar = 'Nennen Sie die Quelle.'
+                 WHERE klausur_id = 'k1' AND element_id = '1-2'",
+                [],
+            )
+            .unwrap();
         let ziel = dir.path().join("export");
         let opt = ExportOptionen {
             feedback: true,
@@ -1225,11 +1519,21 @@ mod export_tests {
         assert!(kb.contains("Bewertungsraster Aufgabe 2"));
         assert!(kb.contains("Sie argumentieren sicher."));
         assert!(kb.contains("Indikator (1/2)"));
-        // Kompakter Erwartungshorizont: nur das Element mit fehlenden Punkten
-        assert!(kb.contains("Was erwartet war"));
-        assert!(kb.contains("Aufgabe 1 (3 von 4 BE)"));
+        // Ergebniskasten: 9 von 10 BE → 14 Punkte, Note 1
+        assert!(kb.contains("14 Punkte") && kb.contains("9 von 10 BE"));
+        assert!(kb.contains("Ihre BE je Aufgabe"));
+        // Einzelheiten: nur das Element mit fehlenden Punkten, mit Zitat und Hinweis
+        assert!(kb.contains("Ihre Aufgaben im Einzelnen"));
+        assert!(kb.contains("Aufgabe 1 · 3 von 4 BE"));
         assert_eq!(kb.matches("Lösung zu ").count(), 1);
         assert!(kb.contains("1 von 2 BE"));
+        assert!(kb.contains("✓ ") && kb.contains("✗ Indikator"));
+        assert!(kb.contains("„Arbeitslosenquote steigt“"));
+        assert!(kb.contains("Das fehlt: ") && kb.contains("Nennen Sie die Quelle."));
+        assert!(kb.contains("Volle BE: ") && kb.contains("Aufgabe 2"));
+        assert!(kb.contains("Notenschlüssel") && kb.contains("Unterschrift"));
+        // Keine AFB im Korrekturbogen
+        assert!(!kb.contains("AFB"), "AFB im Korrekturbogen");
         // Ohne Lösungen: Abschnitt fehlt
         let ohne = dir.path().join("ohne");
         exportieren(
@@ -1242,7 +1546,8 @@ mod export_tests {
         )
         .unwrap();
         let kb = docx_text(&ohne.join("Korrekturbogen_Edler_Kranich_11.1_Klausur.docx"));
-        assert!(!kb.contains("Was erwartet war") && !kb.contains("Lösung zu "));
+        assert!(!kb.contains("So wäre es richtig") && !kb.contains("Lösung zu "));
+        assert!(kb.contains("„Arbeitslosenquote steigt“"));
         let sammel = docx_text(&ziel.join("Korrekturboegen_11.1_Klausur.docx"));
         assert!(sammel.contains("Kluger Dachs") && sammel.contains("w:type=\"page\""));
         let st = docx_text(&ziel.join("Statistik_11.1_Klausur.docx"));
@@ -1304,5 +1609,199 @@ mod export_tests {
         let csv = std::fs::read_to_string(ziel2.join("Notenliste_11.1_Klausur.csv")).unwrap();
         assert!(!csv.contains("Maria Butzert"));
         assert!(csv.contains(&format!("{pseudo};3;6;9")));
+    }
+}
+
+#[cfg(test)]
+mod vorschau {
+    use super::*;
+    use crate::ewh::{Afb, Aufgabe, Element};
+
+    /// Wirklichkeitsnahes Beispiel zum Ansehen:
+    /// `GODGRADER_VORSCHAU=/pfad cargo test --lib vorschau -- --ignored`
+    #[test]
+    #[ignore]
+    fn korrekturbogen_vorschau() {
+        let Ok(ziel) = std::env::var("GODGRADER_VORSCHAU") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::super::testdaten::projekt(dir.path());
+        let el = |id: &str, t: &str, text: &str, be: f64, art: ElementArt| Element {
+            id: id.into(),
+            titel: t.into(),
+            text: text.into(),
+            max_be: be,
+            art,
+            afb: None,
+        };
+        let auf = |nr: &str, be: f64, el: Vec<Element>, raster: bool| Aufgabe {
+            nr: nr.into(),
+            text: String::new(),
+            max_be: be,
+            loesung: String::new(),
+            elemente: el,
+            afb: vec![],
+            hat_raster: raster,
+        };
+        let r = ElementArt::Raster;
+        let n = ElementArt::Element;
+        let mut e = super::super::testdaten::ewh();
+        e.kopf.thema = Some(
+            "Soziale Marktwirtschaft im Wandel – Ziele, Marktversagen und Strukturwandel".into(),
+        );
+        e.aufgaben = vec![
+            auf("1a", 12.0, vec![
+                el("1a-1", "Ziele des Stabilitätsgesetzes", "Preisniveaustabilität, hoher Beschäftigungsstand, außenwirtschaftliches Gleichgewicht, stetiges Wachstum", 9.0, n),
+                el("1a-2", "Zielerreichung", "Umweltschutz: Ziel verfehlt, CO₂-Ausstoß über Zielpfad (M2). Außenwirtschaftliches Gleichgewicht heißt ausgeglichen, **nicht** möglichst hoher Exportüberschuss.", 3.0, n),
+            ], false),
+            auf("1b", 6.0, vec![
+                el("1b-1", "A – Begründung", "Tankrabatt senkt Energiepreise für alle Haushalte → Preisniveau sinkt kurzfristig (M2).", 1.0, n),
+                el("1b-2", "B – betroffene Ziele und Zielbeziehung", "Wachstum und Beschäftigung betroffen; **Zielkonflikt** zwischen außenwirtschaftlichem Gleichgewicht und Beschäftigung.", 1.0, n),
+                el("1b-3", "B – Begründung", "Sinkender Exportüberschuss → weniger Aufträge → Arbeitsplätze in Exportbranchen gefährdet.", 1.0, n),
+                el("1b-4", "übrige Fälle", "", 3.0, n),
+            ], false),
+            auf("2", 4.0, vec![
+                el("2-1", "Rechenweg und Lösung", "Fachkräftelücke = offene Stellen − Arbeitslose\n= 1.250.000 − 1.091.946 = **158.054**", 1.0, n),
+                el("2-2", "Erklärung", "Lücke bei Fachkräftestellen, Überhang bei Helferstellen (M1).", 1.0, n),
+                el("2-3", "Folgerechnung Anteil", "Anteil = Lücke ÷ offene Stellen", 2.0, n),
+            ], false),
+            auf("3", 4.0, vec![
+                el("3-1", "Strukturwandel erklärt", "", 2.0, n),
+                el("3-2", "Materialbeleg", "Zwei Belege aus M3, z. B. 25 % der Betriebe nutzen KI; 40 % planen den Einsatz.", 2.0, n),
+            ], false),
+            auf("4", 6.0, vec![el("4-1", "Arten der Strukturpolitik", "", 6.0, n)], false),
+            auf("5", 6.0, vec![el("5-1", "Marktformen", "", 6.0, n)], false),
+            auf("6", 14.0, vec![
+                el("6-1", "klärt die Fachbegriffe (AFB II)", "Marktversagen: Markt führt nicht zu effizientem Ergebnis (externe Effekte, Marktmacht, öffentliche Güter).", 2.0, r),
+                el("6-2", "arbeitet Argumente heraus, die die Aussage stützen", "", 4.0, r),
+                el("6-3", "arbeitet Argumente heraus, die die Aussage relativieren", "", 3.0, r),
+                el("6-4", "stellt Zusammenhänge her", "", 2.0, r),
+                el("6-5", "Fazit: gelangt zu einem eigenständigen, abgewogenen Urteil", "", 2.0, r),
+                el("6-6", "Methodenkompetenz: belegt Aussagen mit Zahlen aus dem Material", "Zahlen aus M1–M6, z. B. 61 % der Cloud-Rechenleistung bei drei Anbietern (M5).", 1.0, r),
+            ], true),
+        ];
+        e.aufgaben[6].afb = vec![crate::ewh::AfbAnteil {
+            afb: Afb::III,
+            be: 14.0,
+            zusatz: None,
+        }];
+        p.save_ewh(&e).unwrap();
+        // (element, BE, KI-BE, Begründung, Beleg, Randbemerkung)
+        let werte: &[(&str, f64, f64, &str, &str, &str)] = &[
+            ("1a-1", 9.0, 9.0, "", "", ""),
+            (
+                "1a-2",
+                2.0,
+                2.0,
+                "",
+                "Exportüberschuss ist gut für Deutschland",
+                "Genauer bei Umweltschutz. Ein hoher Exportüberschuss ist nicht das Ziel.",
+            ),
+            (
+                "1b-1",
+                0.5,
+                0.5,
+                "",
+                "Der Tankrabatt hilft gegen die Inflation",
+                "Erklären Sie, wen der Tankrabatt entlastet und warum die Inflation sinkt.",
+            ),
+            (
+                "1b-2",
+                0.0,
+                0.0,
+                "",
+                "",
+                "Zielbeziehung fehlt: Wachstum und Beschäftigung, also Zielkonflikt.",
+            ),
+            (
+                "1b-3",
+                0.0,
+                0.0,
+                "",
+                "",
+                "Begründen Sie: weniger Exporte kosten Aufträge und Arbeitsplätze.",
+            ),
+            ("1b-4", 3.0, 3.0, "", "", ""),
+            (
+                "2-1",
+                0.0,
+                0.0,
+                "",
+                "1.250.000 − 1.091.946 + 1.091.946 = 1.250.000",
+                "Sie haben die Arbeitslosen doppelt verrechnet. 1.091.946 nur abziehen.",
+            ),
+            (
+                "2-2",
+                0.5,
+                0.5,
+                "",
+                "Es fehlen vor allem Fachkräfte",
+                "Materialbeleg fehlt: Nennen Sie Helfer- und Fachkräftestellen aus M1.",
+            ),
+            (
+                "2-3",
+                2.0,
+                2.0,
+                "Folgefehler: mit dem eigenen Ergebnis 1.250.000 richtig weitergerechnet.",
+                "",
+                "",
+            ),
+            ("3-1", 2.0, 2.0, "", "", ""),
+            (
+                "3-2",
+                1.0,
+                1.0,
+                "",
+                "Viele Betriebe setzen schon KI ein (M3)",
+                "Zweiter Materialbeleg fehlt, z. B. 25 % der Betriebe nutzen KI (M3).",
+            ),
+            ("4-1", 6.0, 6.0, "", "", ""),
+            ("5-1", 6.0, 6.0, "", "", ""),
+            (
+                "6-1",
+                1.5,
+                1.5,
+                "",
+                "Marktversagen ist, wenn ein Markt pleitegeht",
+                "Marktversagen genauer definieren: kein effizientes Ergebnis.",
+            ),
+            ("6-2", 4.0, 4.0, "", "", ""),
+            ("6-3", 3.0, 3.0, "", "", ""),
+            ("6-4", 2.0, 2.0, "", "", ""),
+            ("6-5", 2.0, 2.0, "", "", ""),
+            (
+                "6-6",
+                0.0,
+                0.0,
+                "",
+                "",
+                "Keine Materialbelege: Nutzen Sie Zahlen aus M1 bis M6.",
+            ),
+        ];
+        p.conn()
+            .execute(
+                "INSERT INTO klausuren (id, bezeichnung) VALUES ('h', 'Helena')",
+                [],
+            )
+            .unwrap();
+        for (eid, be, ki, beg, beleg, rand) in werte {
+            p.be_setzen("h", &e, eid, *be, true).unwrap();
+            p.conn()
+                .execute(
+                    "UPDATE bewertungen SET ki_be = ?1, begruendung = ?2, beleg = ?3, kommentar = ?4 WHERE klausur_id = 'h' AND element_id = ?5",
+                    rusqlite::params![ki, beg, beleg, rand, eid],
+                )
+                .unwrap();
+        }
+        p.freigeben("h", &e).unwrap();
+        p.feedback_speichern(
+            "h",
+            "**Stärken**\n- Aufgabe 1a: Sie nennen alle vier Ziele des Stabilitätsgesetzes sicher.\n- Aufgabe 4: Die Arten der Strukturpolitik ordnen Sie fehlerfrei zu.\n- Aufgabe 6: Ihr Fazit ist eigenständig und klar begründet.\n\n**Tipps für die nächste Klausur**\n- Belegen Sie jede Aussage mit einer konkreten Zahl aus dem Material, zum Beispiel „25 % der Betriebe (M3)“.\n- Prüfen Sie bei Rechnungen, ob eine Größe schon in einer anderen enthalten ist, bevor Sie addieren.",
+            false,
+        )
+        .unwrap();
+        let (name, bytes) = korrekturbogen_einzeln(&p, "h").unwrap();
+        std::fs::write(Path::new(&ziel).join(name), bytes).unwrap();
     }
 }

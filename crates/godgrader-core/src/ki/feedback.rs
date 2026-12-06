@@ -86,11 +86,9 @@ impl Projekt {
     }
 }
 
-pub fn anrede(s: Stufe) -> &'static str {
-    match s {
-        Stufe::Oberstufe => "Anrede mit „Sie“",
-        Stufe::Sek1 => "Anrede mit „du“",
-    }
+/// Schüler werden immer gesiezt, auch in der Sek I (Felix, 2026-12-06).
+pub fn anrede(_s: Stufe) -> &'static str {
+    "Anrede mit „Sie“, den Schüler immer siezen"
 }
 
 /// Nutzertext für das Feedback-Modell: Aufgaben, finale BE, Begründungen

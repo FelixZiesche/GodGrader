@@ -211,8 +211,8 @@
       </div>
     </div>
     <p class="hinweis">
-      Optional. Die KI schreibt aus den finalen BE, den Begründungen und der Abschrift je 2 bis 3 Stärken und Entwicklungsfelder
-      und einen Tipp. Nur für freigegebene Klausuren. Name oder Pseudonym gehen nicht mit. Der Text ist frei bearbeitbar und
+      Optional. Die KI schreibt aus den finalen BE, den Begründungen und der Abschrift je 2 bis 3 Stärken und 2 Tipps
+      für die nächste Klausur, immer mit „Sie“. Nur für freigegebene Klausuren. Name oder Pseudonym gehen nicht mit. Der Text ist frei bearbeitbar und
       wird beim Verlassen des Feldes gespeichert.
       {#if !feedbackModell}<strong>Slot „Feedback“ hat noch kein Modell (siehe „Modelle“).</strong>{/if}
     </p>
