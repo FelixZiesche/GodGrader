@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use godgrader_core::ewh::{Afb, Element, Erwartungshorizont};
 use godgrader_core::ki::anfragen::BewertAufgabe;
-use godgrader_core::ki::ewh_hilfe;
 use godgrader_core::ki::pipeline::{self, Ereignis, LaufErgebnis, PipelineKonfig, Steuerung};
 use godgrader_core::ki::prompts::{self, PromptArt, PromptVorlage, Vorlagen};
 use godgrader_core::ki::schaetzung::{self, Schaetzung};
 use godgrader_core::ki::speicher::{Aufruf, SchrittArt};
 use godgrader_core::ki::uebersicht::{self, Uebersicht};
+use godgrader_core::ki::{ewh_hilfe, ewh_import};
 use godgrader_core::models::ModelCache;
 use godgrader_core::projekt::Projekt;
 use godgrader_core::slots::SlotKind;
@@ -332,4 +332,78 @@ pub async fn ki_hilfe_ewh(
         ok: true,
     })?;
     Ok(elemente)
+}
+
+/// „Mit KI erkennen“: liest einen Erwartungshorizont in beliebigem Format.
+/// Ersetzt den gespeicherten Erwartungshorizont. Kosten werden verbucht.
+#[tauri::command]
+pub async fn ki_import_ewh(
+    state: State<'_, AppState>,
+    project_id: String,
+    path: String,
+) -> Result<Erwartungshorizont> {
+    let p = std::path::PathBuf::from(&path);
+    let dokument =
+        tauri::async_runtime::spawn_blocking(move || godgrader_core::ewh::dokument_markdown(&p))
+            .await
+            .map_err(|e| Error::Ungueltig(e.to_string()))??;
+    // Notenschlüssel aus dem Dokument behalten, wenn die Regeln ihn finden
+    let regeln = godgrader_core::ewh::import_file(std::path::Path::new(&path)).ok();
+    let s = state.settings();
+    let modelle = modelle(&state);
+    let info = modelle.iter().find(|m| m.id == s.slots.bewerten.model);
+    let projekt = Projekt::open(&state.paths, &project_id)?;
+    let meta = projekt.meta()?;
+    let vorlage = prompts::laden(&state.paths, PromptArt::EwhImport)?;
+    let client = state.client(true)?;
+    let start = std::time::Instant::now();
+    let (mut e, nutzung) = ewh_import::erkennen(
+        &client,
+        s.slots.get(SlotKind::Bewerten),
+        info,
+        &vorlage,
+        &dokument,
+        meta.stufe,
+        meta.halbe_be,
+        s.zdr_only,
+    )
+    .await?;
+    if let Some(r) = regeln {
+        if r.stufe_erkannt && !e.stufe_erkannt {
+            e.stufe = r.stufe;
+        }
+        if r.notenschluessel
+            .as_ref()
+            .is_some_and(|n| !n.stufen.is_empty())
+        {
+            e.notenschluessel = r.notenschluessel;
+        }
+        if e.kopf.schule.is_none() {
+            e.kopf.schule = r.kopf.schule;
+        }
+        e.kopf.gleichwertig_hinweis = r.kopf.gleichwertig_hinweis;
+    }
+    if e.notenschluessel.is_none() {
+        e.notenschluessel = Some(godgrader_core::ewh::Notenschluessel::berechnen(
+            e.stufe,
+            e.gesamt_be(),
+        ));
+    }
+    if e.kopf.lerngruppe.is_none() && !meta.lerngruppe.is_empty() {
+        e.kopf.lerngruppe = Some(meta.lerngruppe.clone());
+    }
+    projekt.aufruf_protokollieren(&Aufruf {
+        klausur_id: None,
+        art: "ewh_import".into(),
+        aufgabe: None,
+        modell: s.slots.bewerten.model.clone(),
+        tokens_ein: nutzung.tokens_ein,
+        tokens_aus: nutzung.tokens_aus,
+        kosten: nutzung.kosten,
+        geschaetzt: nutzung.geschaetzt,
+        dauer_ms: start.elapsed().as_millis() as u64,
+        ok: true,
+    })?;
+    projekt.save_ewh(&e)?;
+    Ok(e)
 }

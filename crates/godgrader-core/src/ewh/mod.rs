@@ -158,6 +158,10 @@ pub struct Erwartungshorizont {
     /// Hinweise des Importers (unsicher erkannte Stellen).
     #[serde(default)]
     pub import_hinweise: Vec<String>,
+    /// Stufe stand im Dokument (Kopf „Kurs:“/„Klasse:“ oder Notenschlüssel).
+    /// Sonst übernimmt der Import die Stufe des Projekts.
+    #[serde(skip)]
+    pub stufe_erkannt: bool,
 }
 
 impl Erwartungshorizont {
@@ -198,6 +202,11 @@ pub fn be_text(be: f64) -> String {
 
 /// Liest einen Erwartungshorizont aus einer Word- oder PDF-Datei.
 pub fn import_bytes(bytes: &[u8], dateiname: &str) -> crate::Result<Erwartungshorizont> {
+    Ok(parse::parse(&read_blocks(bytes, dateiname)?))
+}
+
+/// Word oder PDF → Blöcke.
+pub fn read_blocks(bytes: &[u8], dateiname: &str) -> crate::Result<Vec<blocks::Block>> {
     let lower = dateiname.to_lowercase();
     let blocks = if lower.ends_with(".pdf") || bytes.starts_with(b"%PDF") {
         pdf::read_pdf(bytes)?
@@ -208,7 +217,17 @@ pub fn import_bytes(bytes: &[u8], dateiname: &str) -> crate::Result<Erwartungsho
             "Bitte eine Word-Datei (.docx) oder ein PDF wählen.".into(),
         ));
     };
-    Ok(parse::parse(&blocks))
+    Ok(blocks)
+}
+
+/// Dokumenttext als Markdown (für die KI-Erkennung).
+pub fn dokument_markdown(path: &std::path::Path) -> crate::Result<String> {
+    let bytes = std::fs::read(path)?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    Ok(parse::als_markdown(&read_blocks(&bytes, name)?))
 }
 
 pub fn import_file(path: &std::path::Path) -> crate::Result<Erwartungshorizont> {

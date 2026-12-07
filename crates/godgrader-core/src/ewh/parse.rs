@@ -16,6 +16,18 @@ use super::{AfbAnteil, Aufgabe, Element, ElementArt, Erwartungshorizont, Kopf, S
 
 static RE_TASK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*(\d{1,2}(?:\.\d{1,2})?[a-z]?)[.)]?\t").unwrap());
+/// „Aufgabe 1:“, „Aufgabe 2a)“, „Aufgabe 3 –“
+static RE_TASK_WORT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*(?:\*+)?Aufgabe\s+(\d{1,2}(?:\.\d{1,2})?[a-z]?)\b(?:\*+)?\s*[.):–-]?").unwrap()
+});
+/// „1. Nennen …“, „2a) Erklären …“ (nur zusammen mit „[x BE]“)
+static RE_TASK_LOSE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*(\d{1,2}(?:\.\d{1,2})?[a-z]?)[.)]?\s+\S").unwrap());
+/// BE im Aufgabenkopf ohne eckige Klammern, nur bei „Aufgabe 1 …“:
+/// „(10 BE)“, „10 BE“, „10 Punkte“, „10 P.“
+static RE_TASK_BE_LOSE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(\d+(?:[.,]5)?)\s*(?:BE|Punkte|Pkt\.?|P\.)(?:\s*[)\]])?\s*$").unwrap()
+});
 static RE_TASK_BE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\s*(\d+(?:[.,]5)?)\s*BE\s*\]").unwrap());
 /// „(1 BE)“, „(je 1 BE, 6 BE)“, „(2 BE)“
@@ -88,7 +100,43 @@ fn is_task_start(p: &Para) -> Option<String> {
     if p.centered {
         return None;
     }
-    RE_TASK.captures(&p.text()).map(|c| c[1].to_string())
+    let t = p.text();
+    // Automatische Word-Nummerierung: auch Lösungslisten sind nummeriert,
+    // darum nur mit „[x BE]“ oder „Aufgabe“ davor als Aufgabe werten.
+    if p.numbered {
+        let rest = RE_TASK.replace(&t, "");
+        if let Some(c) = RE_TASK_WORT.captures(&rest) {
+            return Some(c[1].to_string());
+        }
+        if !RE_TASK_BE.is_match(&t) || !p.at_margin {
+            return None;
+        }
+        return RE_TASK.captures(&t).map(|c| c[1].to_string());
+    }
+    if let Some(c) = RE_TASK.captures(&t) {
+        return Some(c[1].to_string());
+    }
+    if let Some(c) = RE_TASK_WORT.captures(&t) {
+        return Some(c[1].to_string());
+    }
+    if p.at_margin && !p.bullet && RE_TASK_BE.is_match(&t) {
+        return RE_TASK_LOSE.captures(&t).map(|c| c[1].to_string());
+    }
+    None
+}
+
+/// BE im Aufgabenkopf: „[x BE]“, bei „Aufgabe 1 …“ auch „(x BE)“ am Ende.
+fn task_be(p: &Para) -> Option<f64> {
+    let t = p.text();
+    if let Some(c) = RE_TASK_BE.captures(&t) {
+        return Some(num(&c[1]));
+    }
+    let ohne_nr = RE_TASK.replace(&t, "");
+    if RE_TASK_WORT.is_match(&ohne_nr) {
+        let kopf = clean(&ohne_nr);
+        return RE_TASK_BE_LOSE.captures(&kopf).map(|c| num(&c[1]));
+    }
+    None
 }
 
 fn is_quote(p: &Para) -> bool {
@@ -284,7 +332,11 @@ fn para_elements(p: &Para, next_table: Option<&Table>, consumed_table: &mut bool
     let mut out = Vec::new();
     let mut start = 0;
     let rest_sum: f64 = marks.iter().skip(1).map(|m| num(&m[2])).sum();
-    let skip_first = (num(&marks[0][2]) - rest_sum).abs() < 1e-9;
+    // „X (2 BE), Y (2 BE)“ ist keine Gesamtangabe: bei nur zwei Marken
+    // zählt die erste nur, wenn ein Doppelpunkt folgt.
+    let nach_erster = text[marks[0].get(0).unwrap().end()..].trim_start();
+    let skip_first = (num(&marks[0][2]) - rest_sum).abs() < 1e-9
+        && (marks.len() > 2 || nach_erster.starts_with(':'));
     let mut prefix = String::new();
     for (idx, m) in marks.iter().enumerate() {
         if idx == 0 && skip_first {
@@ -656,6 +708,7 @@ pub fn parse(blocks: &[Block]) -> Erwartungshorizont {
     let (kopf, stufe) = parse_header(&head_paras);
     ewh.kopf = kopf;
     ewh.stufe = stufe.unwrap_or_default();
+    ewh.stufe_erkannt = stufe.is_some();
 
     // Aufgaben einsammeln
     let mut tasks: Vec<TaskRaw> = Vec::new();
@@ -673,7 +726,7 @@ pub fn parse(blocks: &[Block]) -> Erwartungshorizont {
             if let (Some(nr), false) = (is_task_start(p), in_tail) {
                 // Aufgabentext bis „[x BE]“
                 let mut text_blocks = vec![b.clone()];
-                let mut max_be = RE_TASK_BE.captures(&p.text()).map(|c| num(&c[1]));
+                let mut max_be = task_be(p);
                 let mut j = i + 1;
                 while max_be.is_none() && j < blocks.len() && j < i + 8 {
                     match &blocks[j] {
@@ -743,7 +796,7 @@ pub fn parse(blocks: &[Block]) -> Erwartungshorizont {
             }
         }
         let nr_prefix = Regex::new(&format!(
-            r"^\s*(?:\*+)?{}(?:\*+)?[.)]?\s+",
+            r"^\s*(?:\*+)?(?:Aufgabe\s+)?{}(?:\*+)?\s*[.):–-]?\s+",
             regex::escape(&t.nr)
         ))
         .unwrap();
@@ -856,9 +909,35 @@ pub fn parse(blocks: &[Block]) -> Erwartungshorizont {
         }
     }
 
+    if ewh.notenschluessel.is_some() {
+        ewh.stufe_erkannt = true;
+    }
     ewh.renumber();
     ewh.import_hinweise = hints;
     ewh
+}
+
+/// Der regelbasierte Import ist unsicher: keine Aufgaben, Aufgaben ohne BE
+/// oder ohne Bewertungselemente. Dann bietet die App die KI-Erkennung an.
+pub fn unsicher(e: &Erwartungshorizont) -> bool {
+    e.aufgaben.is_empty()
+        || e.aufgaben
+            .iter()
+            .any(|a| a.max_be <= 0.0 || (a.summe_elemente() - a.max_be).abs() > 1e-9)
+        || e.import_hinweise
+            .iter()
+            .any(|h| h.contains("keine Bewertungselemente") || h.contains("keine Angabe"))
+}
+
+/// Dokument als Markdown für die KI-Erkennung.
+pub fn als_markdown(blocks: &[Block]) -> String {
+    blocks
+        .iter()
+        .map(block_markdown)
+        .map(|s| s.trim_end().to_string())
+        .filter(|s| !s.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 #[cfg(test)]

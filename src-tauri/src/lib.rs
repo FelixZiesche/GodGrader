@@ -55,6 +55,7 @@ pub fn run() {
             ki::prompt_speichern,
             ki::prompt_zuruecksetzen,
             ki::ki_hilfe_ewh,
+            ki::ki_import_ewh,
             commands::get_settings,
             commands::save_settings,
             commands::ack_hinweis,

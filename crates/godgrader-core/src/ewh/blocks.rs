@@ -16,6 +16,9 @@ pub struct Para {
     pub centered: bool,
     /// Beginnt am linken Seitenrand (für Aufgabennummern im PDF).
     pub at_margin: bool,
+    /// Automatische Word-Nummerierung (Zahl/Buchstabe); die Nummer steht
+    /// mit Tabulator am Anfang des ersten Runs.
+    pub numbered: bool,
 }
 
 impl Para {

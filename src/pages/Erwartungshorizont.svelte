@@ -56,18 +56,54 @@
     if (typeof p === 'string') await importieren(p)
   }
 
+  // Pfad der zuletzt importierten Datei (für „Mit KI erkennen“)
+  let letzterPfad = $state<string | null>(null)
+  let unsicher = $state(false)
+  let kiLaeuft = $state(false)
+  let mitKi = $state(false)
+
   async function importieren(pfad: string) {
     if (!projekt) return
     fehler = null
     laden = true
+    mitKi = false
+    letzterPfad = pfad
+    let leer = false
     try {
-      ewh = await api.importEwh(projekt.id, pfad)
+      const r = await api.importEwh(projekt.id, pfad)
+      ewh = r.ewh
+      unsicher = r.unsicher
       importiert = true
+      leer = r.ewh.aufgaben.length === 0
     } catch (e) {
       fehler = fehlertext(e)
     } finally {
       laden = false
     }
+    // Format nicht erkannt: automatisch mit KI weiterlesen
+    if (leer) await kiErkennen()
+  }
+
+  async function kiErkennen() {
+    if (!projekt || !letzterPfad) return
+    fehler = null
+    kiLaeuft = true
+    try {
+      ewh = await api.kiImportEwh(projekt.id, letzterPfad)
+      unsicher = false
+      mitKi = true
+      importiert = true
+    } catch (e) {
+      fehler = `Erkennung mit KI fehlgeschlagen: ${fehlertext(e)}`
+    } finally {
+      kiLaeuft = false
+    }
+  }
+
+  async function projektStufe() {
+    if (!ewh || !projekt) return
+    ewh.stufe = projekt.stufe
+    await notenNeu()
   }
 
   // Automatisch prüfen und speichern
@@ -145,14 +181,27 @@
       <strong>{ewh ? 'Neu importieren' : 'Erwartungshorizont importieren'}</strong>
       <p class="hinweis" style="margin: 2px 0 0">Word (.docx) oder PDF aus godtest. Datei hierher ziehen oder auswählen.</p>
     </div>
-    <button class="primaer" onclick={waehlen} disabled={laden}>{laden ? 'Liest …' : 'Datei wählen'}</button>
+    <button class="primaer" onclick={waehlen} disabled={laden || kiLaeuft}>{laden ? 'Liest …' : 'Datei wählen'}</button>
   </div>
   {#if fehler}<div class="warnung" style="margin-top: 10px">{fehler}</div>{/if}
+  {#if kiLaeuft}
+    <div class="karte grau" style="margin-top: 10px">
+      Die Datei hat ein anderes Format als godtest. Die KI liest den Erwartungshorizont jetzt (Modell aus „Bewerten“). Das kann ein bis zwei Minuten dauern …
+    </div>
+  {:else if letzterPfad && ewh && (unsicher || ewh.aufgaben.length === 0)}
+    <div class="karte grau ki-angebot" style="margin-top: 10px">
+      <span>Die Datei passt nicht ganz zum godtest-Format, einige Aufgaben oder BE sind unsicher erkannt.</span>
+      <button class="primaer" onclick={kiErkennen}>Mit KI erkennen</button>
+    </div>
+  {/if}
 
   {#if ewh}
     {#if importiert}
       <div class="karte grau" style="margin-top: 10px">
-        Import abgeschlossen: {ewh.aufgaben.length} Aufgaben, {ewh.aufgaben.reduce((s, a) => s + a.elemente.length, 0)} Bewertungselemente. Bitte alles prüfen.
+        Import {mitKi ? 'mit KI ' : ''}abgeschlossen: {ewh.aufgaben.length} Aufgaben, {ewh.aufgaben.reduce((s, a) => s + a.elemente.length, 0)} Bewertungselemente. Bitte alles prüfen.
+        {#if letzterPfad && !kiLaeuft && !unsicher && ewh.aufgaben.length > 0}
+          <button class="klein-knopf" onclick={kiErkennen}>{mitKi ? 'Nochmal mit KI erkennen' : 'Stattdessen mit KI erkennen'}</button>
+        {/if}
       </div>
     {/if}
 
@@ -170,7 +219,10 @@
         <div class="feld"><span>Gesamt</span><strong>{String(gesamt).replace('.', ',')} BE</strong>{#if ewh.gesamt_be_dokument !== null}<small>laut AFB-Übersicht {ewh.gesamt_be_dokument} BE</small>{/if}</div>
       </div>
       {#if projekt.stufe !== ewh.stufe}
-        <div class="warnung klein">Die Stufe im Erwartungshorizont weicht vom Projekt ab ({projekt.stufe === 'oberstufe' ? 'Oberstufe' : 'Sek I'}).</div>
+        <div class="warnung klein">
+          Die Stufe im Erwartungshorizont weicht vom Projekt ab ({projekt.stufe === 'oberstufe' ? 'Oberstufe' : 'Sek I'}).
+          <button class="klein-knopf" onclick={projektStufe}>Stufe des Projekts übernehmen</button>
+        </div>
       {/if}
     </section>
 
@@ -228,6 +280,8 @@
 {/if}
 
 <style>
+  .ki-angebot { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .klein-knopf { margin-left: 8px; padding: 2px 8px; font-size: 0.85em; }
   .vorschlag { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
   .vorschlag th, .vorschlag td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--grau-2); vertical-align: top; }
   .vorschlag th { background: var(--grau-2); }

@@ -37,7 +37,9 @@ export const api = {
   deleteProject: (id: string) => invoke<void>('delete_project', { id }),
 
   getEwh: (projectId: string) => invoke<Erwartungshorizont | null>('get_ewh', { projectId }),
-  importEwh: (projectId: string, path: string) => invoke<Erwartungshorizont>('import_ewh', { projectId, path }),
+  importEwh: (projectId: string, path: string) =>
+    invoke<{ ewh: Erwartungshorizont; unsicher: boolean }>('import_ewh', { projectId, path }),
+  kiImportEwh: (projectId: string, path: string) => invoke<Erwartungshorizont>('ki_import_ewh', { projectId, path }),
   saveEwh: (projectId: string, ewh: Erwartungshorizont) => invoke<void>('save_ewh', { projectId, ewh }),
   validateEwh: (ewh: Erwartungshorizont, halbeBe: boolean) => invoke<Warnung[]>('validate_ewh', { ewh, halbeBe }),
   berechneNotenschluessel: (stufe: Stufe, gesamt: number) =>
