@@ -226,8 +226,9 @@ impl<'a> Satz<'a> {
 
     fn tabelle(&mut self, t: &Tabelle) -> Result<()> {
         let (k, z) = zeilenhoehen(t);
-        let erste = z.first().copied().unwrap_or(0);
-        self.platz(k.unwrap_or(0) + erste)?;
+        // Kleine Tabellen (z. B. ein Kasten je Bewertungselement) nicht
+        // zerreißen, große zwischen den Zeilen umbrechen
+        self.platz(tabelle_anfang(t))?;
         if let Some(kh) = k {
             self.tabellenzeile(t, &t.kopf, true, kh)?;
         }
@@ -243,6 +244,47 @@ impl<'a> Satz<'a> {
         self.y += MINI_ABSATZ;
         Ok(())
     }
+}
+
+/// Kleine Tabellen bleiben ganz auf einer Seite.
+const KLEINE_TABELLE: u32 = (UNTEN - RAND_O) / 3;
+
+/// Höhe, die von einer Tabelle auf derselben Seite stehen muss: kleine
+/// Tabellen ganz, sonst Kopf und erste Zeile.
+fn tabelle_anfang(t: &Tabelle) -> u32 {
+    let (k, z) = zeilenhoehen(t);
+    let ganz = k.unwrap_or(0) + z.iter().sum::<u32>();
+    if ganz <= KLEINE_TABELLE {
+        ganz
+    } else {
+        k.unwrap_or(0) + z.first().copied().unwrap_or(0)
+    }
+}
+
+/// Platzbedarf eines Absatzes, der mit dem nächsten zusammengehalten wird:
+/// er selbst, alle folgenden Absätze, die ebenfalls zusammengehalten werden
+/// (Überschrift → Aufgabenstellung → „Ihr Text“), und der Anfang des ersten
+/// Bausteins danach.
+fn kette_bedarf(bloecke: &[Block], i: usize) -> u32 {
+    let mut bedarf = super::seiten::hoehe(&bloecke[i]);
+    for n in &bloecke[i + 1..] {
+        match n {
+            Block::Absatz {
+                mit_naechstem: true,
+                ..
+            } => bedarf += super::seiten::hoehe(n),
+            Block::Absatz { runs, .. } => {
+                bedarf += 2 * zeilenhoehe(groesste(runs));
+                break;
+            }
+            Block::Tabelle(t) => {
+                bedarf += tabelle_anfang(t);
+                break;
+            }
+            _ => break,
+        }
+    }
+    bedarf
 }
 
 /// Setzt das Dokument als PDF. Feste Seitenwechsel aus dem Dokument
@@ -277,19 +319,9 @@ pub fn doc_zu_pdf(d: &Doc) -> Result<Vec<u8>> {
                 mit_naechstem,
             } => {
                 if *mit_naechstem {
-                    // Überschrift mit dem Anfang des Folgenden zusammenhalten
-                    let mut bedarf = super::seiten::hoehe(b);
-                    if let Some(n) = bloecke.get(i + 1) {
-                        bedarf += match n {
-                            Block::Tabelle(t) => {
-                                let (k, z) = zeilenhoehen(t);
-                                k.unwrap_or(0) + z.first().copied().unwrap_or(0)
-                            }
-                            Block::Absatz { runs, .. } => 2 * zeilenhoehe(groesste(runs)),
-                            _ => 0,
-                        };
-                    }
-                    s.platz(bedarf)?;
+                    // Überschrift mit allem, was an ihr hängt, und dem Anfang
+                    // des Folgenden zusammenhalten
+                    s.platz(kette_bedarf(bloecke, i).min(UNTEN - RAND_O))?;
                 }
                 s.absatz(runs, *ausrichtung, *vor, *nach, breite)?;
             }
@@ -307,6 +339,55 @@ pub fn doc_zu_pdf(d: &Doc) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Kleine Tabellen werden nicht zerrissen, Überschriften bleiben mit
+    /// allem zusammen, was an ihnen hängt.
+    #[test]
+    fn kaesten_und_ueberschriften_nicht_zerreissen() {
+        if crate::pdfium::pdfium().is_err() {
+            eprintln!("PDFium fehlt, Test übersprungen");
+            return;
+        }
+        let breite = super::super::docx::BREITE;
+        let kasten = |name: &str| Tabelle {
+            breiten: vec![breite / 2, breite - breite / 2],
+            zeilen: vec![
+                vec![Zelle::f(format!("Kopf {name}")).spannen(2)],
+                vec![Zelle::t("links\nzwei\ndrei"), Zelle::t("rechts")],
+                vec![Zelle::t(format!("Ende {name}")).spannen(2)],
+            ],
+            ..Default::default()
+        };
+        let mut d = Doc::neu();
+        for i in 0..400 {
+            d.absatz(&[Run::t(format!("Zeile {i}"))]);
+            let t = kasten(&i.to_string());
+            d.tabelle(&t);
+            if i % 7 == 0 {
+                d.ueberschrift(&format!("Überschrift {i}"));
+                d.absatz_mit_naechstem(&[Run::t(format!("Hängt an {i}"))]);
+            }
+        }
+        let bytes = doc_zu_pdf(&d).unwrap();
+        let pdfium = crate::pdfium::pdfium().unwrap();
+        let geladen = pdfium.load_pdf_from_byte_vec(bytes, None).unwrap();
+        assert!(geladen.pages().len() > 3);
+        for seite in geladen.pages().iter() {
+            let text = seite.text().unwrap().all();
+            let zeilen: Vec<&str> = text.lines().map(str::trim).collect();
+            let hat = |s: String| zeilen.contains(&s.as_str());
+            for i in 0..400 {
+                assert_eq!(
+                    hat(format!("Kopf {i}")),
+                    hat(format!("Ende {i}")),
+                    "Kasten {i} zerrissen:\n{text}"
+                );
+                if hat(format!("Überschrift {i}")) {
+                    assert!(hat(format!("Hängt an {i}")), "{text}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn pdf_mit_text_und_tabelle() {

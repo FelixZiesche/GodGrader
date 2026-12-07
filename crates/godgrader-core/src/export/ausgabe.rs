@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::docx::{Doc, Run, Tabelle, Zelle, BREITE};
 use super::statistik::{self, KlausurZeile, Quote, Statistik};
-use crate::ewh::{be_text, ElementArt, Erwartungshorizont, Stufe};
+use crate::ewh::{be_text, Element, ElementArt, Erwartungshorizont, Stufe};
 use crate::ki::speicher::{AbschriftZeile, BewertungZeile};
 use crate::projekt::{Projekt, ProjektMeta};
 use crate::scans::KlausurStatus;
@@ -298,6 +298,187 @@ fn ohne_afb(titel: &str) -> String {
     s.trim_end_matches([':', '–', '-', ' ']).to_string()
 }
 
+/// Titel eines Elements für Schüler: ohne AFB und, wenn der Import ihn mit
+/// „…“ gekürzt hat, vollständig aus dem Anfang des Elementtexts.
+fn voller_titel(e: &Element) -> String {
+    let titel = ohne_afb(&e.titel);
+    let Some(anfang) = titel.strip_suffix('…').map(str::trim_end) else {
+        return titel;
+    };
+    let erste = e
+        .text
+        .lines()
+        .map(|z| z.replace("**", ""))
+        .map(|z| {
+            z.trim()
+                .trim_start_matches(['•', '-', '*', ' '])
+                .to_string()
+        })
+        .find(|z| !z.is_empty())
+        .unwrap_or_default();
+    if !erste.starts_with(anfang) {
+        return titel;
+    }
+    // Bis zum ersten „z. B.“, Semikolon oder Satzende
+    let mut ende = erste.len();
+    for marke in [", z. B.", " z. B.", "; ", ". ", " – "] {
+        if let Some(i) = erste[anfang.len()..].find(marke) {
+            ende = ende.min(anfang.len() + i);
+        }
+    }
+    let voll = ohne_afb(&klammern_entfernen(
+        erste[..ende].trim_end_matches([':', '.', ',', ' ']),
+        ist_be_angabe,
+    ));
+    if voll.chars().count() > 160 || voll.chars().count() <= anfang.chars().count() {
+        titel
+    } else {
+        voll
+    }
+}
+
+/// Entfernt Klammern, deren Inhalt `soll_weg` erfüllt, z. B. „(1 BE)“.
+fn klammern_entfernen(s: &str, soll_weg: impl Fn(&str) -> bool) -> String {
+    let mut s = s.to_string();
+    let mut ab = 0;
+    while let Some(start) = s[ab..].find('(').map(|i| ab + i) {
+        let Some(ende) = s[start..].find(')').map(|e| start + e) else {
+            break;
+        };
+        if soll_weg(&s[start + 1..ende]) {
+            s.replace_range(start..=ende, "");
+            ab = start;
+        } else {
+            ab = ende + 1;
+        }
+    }
+    s
+}
+
+/// Klammern mit BE-Angabe, z. B. „(1 BE)“ oder „(je 0,5 BE)“.
+fn ist_be_angabe(inhalt: &str) -> bool {
+    let i = inhalt.trim();
+    i.ends_with(" BE") && i.len() <= 16
+}
+
+/// Kurze Musterlösung für Schüler aus dem Elementtext: ohne BE-Angaben,
+/// AFB, Querverweise und Hinweise an die Lehrkraft. `None`, wenn der Text
+/// eine Liste oder Tabelle ist oder zu lang bleibt; dann reicht der Hinweis,
+/// was gefehlt hat (die vollständige Musterlösung gibt es im Unterricht).
+fn loesung_kurz(e: &Element, titel: &str) -> Option<String> {
+    let roh = e.text.replace("<br/>", " ").replace("<br>", " ");
+    let mut roh = roh.trim();
+    // Ein einzelner Spiegelstrich ist keine Liste
+    if let Some(rest) = roh.strip_prefix("• ").or_else(|| roh.strip_prefix("- ")) {
+        if !rest.contains('•') && !rest.contains("\n- ") {
+            roh = rest.trim();
+        }
+    }
+    if roh.is_empty()
+        || roh.contains('•')
+        || roh.contains('|')
+        || roh.lines().filter(|z| !z.trim().is_empty()).count() > 2
+        || roh.contains("Mögliche Lösung")
+    {
+        return None;
+    }
+    let t = roh.split_whitespace().collect::<Vec<_>>().join(" ");
+    let t = klammern_entfernen(&t, |k| {
+        k.contains("AFB") || k.contains("vgl.") || k.starts_with("Teil von")
+    });
+    // Titel am Anfang („Rechenweg und Lösung (1 BE): …“) weglassen
+    let mut t = t.trim().to_string();
+    let ohne_titel = ohne_afb(&klammern_entfernen(&e.titel, ist_be_angabe));
+    for kopf in [titel, ohne_titel.trim_end_matches(['…', ' '])] {
+        if !kopf.is_empty() {
+            if let Some(rest) = t.strip_prefix(kopf) {
+                t = rest.trim_start().to_string();
+                if t.starts_with('(') {
+                    if let Some(ende) = t.find(')').filter(|&i| ist_be_angabe(&t[1..i])) {
+                        t = t[ende + 1..].to_string();
+                    }
+                }
+                t = t
+                    .trim_start_matches([':', ';', ',', '–', '-', ' '])
+                    .to_string();
+            }
+        }
+    }
+    // Nach einer BE-Angabe hinter der Lösung folgen meist Hinweise zur Wertung
+    if let Some(i) = t.find(" BE)") {
+        if let Some(start) = t[..i].rfind('(') {
+            let vorher = t[..start].trim();
+            if ist_be_angabe(&t[start + 1..i + 3]) && vorher.chars().count() >= 3 {
+                t = vorher.to_string();
+            }
+        }
+    }
+    let t = klammern_entfernen(&t, ist_be_angabe);
+    // Sätze mit Hinweisen an die Lehrkraft weglassen
+    const LEHRER: [&str; 10] = [
+        " BE",
+        "voll richtig",
+        "Gleichwertig",
+        "gleichwertig",
+        "Ebenfalls",
+        "Zuordnung",
+        "beste Lösung",
+        "vgl.",
+        "Keine vollständige",
+        "voraus",
+    ];
+    let mut saetze = Vec::new();
+    let mut rest = t.as_str();
+    while !rest.is_empty() {
+        let ende = rest
+            .match_indices(". ")
+            .map(|(i, _)| i + 1)
+            .find(|&i| {
+                // „z. B.“, „ca.“ u. Ä. sind kein Satzende
+                let vor = &rest[..i];
+                ![
+                    " z.", "B.", "ca.", "bzw.", "vgl.", "Nr.", "Mrd.", "Mio.", "S.", "Abs.",
+                ]
+                .iter()
+                .any(|a| vor.ends_with(a))
+            })
+            .unwrap_or(rest.len());
+        saetze.push(rest[..ende].trim());
+        rest = rest[ende..].trim_start();
+    }
+    let t = saetze
+        .into_iter()
+        .filter(|s| !LEHRER.iter().any(|w| s.contains(w)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let t = [".", ",", ":", ";"]
+        .iter()
+        .fold(t, |t, z| t.replace(&format!(" {z}"), z));
+    let t = t.trim_matches([' ', ':', ';', ',', '–', '-']);
+    if t.chars().count() < 3 || t.chars().count() > 320 {
+        return None;
+    }
+    let mut c = t.chars();
+    let erstes = c.next()?;
+    Some(erstes.to_uppercase().chain(c).collect())
+}
+
+/// Abschrift für Schüler: ohne „[durchgestrichen]“ (das wissen sie selbst).
+fn ohne_streichungen(s: &str) -> String {
+    s.lines()
+        .map(|z| {
+            z.replace("[durchgestrichen]", "")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
 /// Ergebniskasten oben: Notenpunkte und Note groß, BE und Prozent,
 /// darunter ein Balken mit den BE je Aufgabe.
 fn ergebnis_kasten(d: &mut Doc, ewh: &Erwartungshorizont, z: &KlausurZeile) {
@@ -554,15 +735,12 @@ fn zelle_pt(mut z: Zelle, pt: u32) -> Zelle {
 
 /// Je Aufgabe: was gelungen ist (✓) und je Bewertungselement mit
 /// fehlenden BE, was erwartet war, was in der Antwort steht und was fehlt.
-/// `abschriften`: ausführliche Fassung für das PDF je Schüler. Dann bekommt
-/// jede Aufgabe ihren Abschnitt mit dem Text des Schülers, auch bei vollen BE.
 fn einzelheiten(
     d: &mut Doc,
     ewh: &Erwartungshorizont,
     bew: &[BewertungZeile],
     loesungen: bool,
     stil: Stil,
-    abschriften: Option<&[AbschriftZeile]>,
 ) {
     d.ueberschrift("Ihre Aufgaben im Einzelnen");
     let mut volle = Vec::new();
@@ -576,7 +754,7 @@ fn einzelheiten(
             let b = bew.iter().find(|b| b.element_id == e.id);
             let f = b.and_then(|b| b.final_be).unwrap_or(0.0);
             erreicht += f;
-            let titel = ohne_afb(&e.titel);
+            let titel = voller_titel(e);
             if f + 1e-9 >= e.max_be {
                 if !gelungen.is_empty() {
                     gelungen.push(Run::t("\n"));
@@ -667,16 +845,14 @@ fn einzelheiten(
                 }]);
             }
         }
-        if !fehlt && abschriften.is_none() {
+        if !fehlt {
             volle.push(a.nr.clone());
             continue;
         }
         if erste {
-            d.absatz_mit_naechstem(&[Run::k(if abschriften.is_some() {
-                "Bei jeder Aufgabe sehen Sie Ihren Text und darunter die Bewertung: was gelungen ist (✓) und wo BE fehlen (✗), mit dem, was erwartet war, und dem, was gefehlt hat oder falsch war."
-            } else {
-                "Bei jeder Aufgabe sehen Sie, was gelungen ist (✓) und wo BE fehlen (✗): was erwartet war, was Sie geschrieben haben und was gefehlt hat oder falsch war."
-            })
+            d.absatz_mit_naechstem(&[Run::k(
+                "Bei jeder Aufgabe sehen Sie, was gelungen ist (✓) und wo BE fehlen (✗): was erwartet war, was Sie geschrieben haben und was gefehlt hat oder falsch war.",
+            )
             .pt(stil.text)]);
             erste = false;
         }
@@ -699,42 +875,6 @@ fn einzelheiten(
                 ausrichtung: super::docx::Ausrichtung::Links,
                 vor: 0,
                 nach: Some(80),
-                mit_naechstem: true,
-            });
-        }
-        // Ausführlich: der vollständige Text des Schülers zu dieser Aufgabe
-        if let Some(abschriften) = abschriften {
-            d.bloecke.push(super::docx::Block::Absatz {
-                runs: vec![Run::f("Ihr Text").pt(stil.label).grau()],
-                ausrichtung: super::docx::Ausrichtung::Links,
-                vor: 60,
-                nach: Some(20),
-                mit_naechstem: true,
-            });
-            let text = abschriften
-                .iter()
-                .filter(|x| x.aufgabe == a.nr)
-                .map(|x| x.text.trim())
-                .filter(|t| !t.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            if text.is_empty() {
-                d.absatz(&[Run::k("Zu dieser Aufgabe liegt kein Text vor.").pt(stil.text)]);
-            } else {
-                for absatz in text.split("\n\n").map(str::trim).filter(|t| !t.is_empty()) {
-                    d.absatz_mit(
-                        &[Run::t(absatz).pt(stil.text)],
-                        super::docx::Ausrichtung::Links,
-                        0,
-                        Some(80),
-                    );
-                }
-            }
-            d.bloecke.push(super::docx::Block::Absatz {
-                runs: vec![Run::f("Bewertung").pt(stil.label).grau()],
-                ausrichtung: super::docx::Ausrichtung::Links,
-                vor: 60,
-                nach: Some(20),
                 mit_naechstem: true,
             });
         }
@@ -820,7 +960,7 @@ fn bewertung_und_raster(
             let b = bew.iter().find(|b| b.element_id == e.id);
             let f = b.and_then(|b| b.final_be).unwrap_or(0.0);
             let kommentar = b.map(|b| b.kommentar.trim()).unwrap_or("");
-            let titel = ohne_afb(&e.titel);
+            let titel = voller_titel(e);
             if f + 1e-9 < e.max_be {
                 let mut s = format!("{titel}: {} von {} BE", be_text(f), be_text(e.max_be));
                 if loesungen {
@@ -892,7 +1032,7 @@ fn bewertung_und_raster(
                     .and_then(|b| b.final_be)
                     .unwrap_or(0.0);
                 [
-                    Zelle::t(ohne_afb(&e.titel)),
+                    Zelle::t(voller_titel(e)),
                     Zelle::t(be_text(e.max_be)).mitte(),
                     Zelle::f(be_text(f)).mitte(),
                 ]
@@ -967,7 +1107,7 @@ fn korrekturbogen_mit(
 
     bewertung_und_raster(&mut d, ewh, &bew, &z, loesungen, stil);
 
-    einzelheiten(&mut d, ewh, &bew, loesungen, stil, None);
+    einzelheiten(&mut d, ewh, &bew, loesungen, stil);
 
     // Gesamtrückmeldung: Stärken und Tipps für die nächste Klausur
     if let Some(f) = p.feedback(kid)?.filter(|f| !f.text.trim().is_empty()) {
@@ -990,9 +1130,12 @@ fn korrekturbogen_mit(
     Ok(d)
 }
 
-/// Ausführliche Auswertung einer Klausur für das PDF je Schüler: wie der
-/// Korrekturbogen, aber ohne Kürzung und mit dem vollständigen Text des
-/// Schülers zu jeder Aufgabe. Keine Seitenbegrenzung.
+/// Ausführliche Auswertung einer Klausur für das PDF je Schüler: kurz und
+/// schülergerecht. Oben Ergebnis und Gesamtrückmeldung, dann je Aufgabe
+/// der Text des Schülers und je Element mit fehlenden BE ein kleiner Kasten:
+/// Ihre Antwort, was fehlt oder falsch ist und, wenn kurz genug, wie es
+/// richtig wäre. Aufgaben mit vollen BE stehen nur als eine Zeile da.
+/// Keine AFB, keine Hinweise an die Lehrkraft, keine doppelten Tabellen.
 pub fn auswertung_schueler(
     p: &Projekt,
     ewh: &Erwartungshorizont,
@@ -1004,7 +1147,6 @@ pub fn auswertung_schueler(
     let bew = p.bewertungen(kid)?;
     let abschriften = p.abschriften(kid)?;
     let z = statistik::zeile(ewh, kid, &k.bezeichnung, &bew);
-    let stil = Stil::STUFEN[0];
     let mut d = Doc::neu();
     d.exakt = true;
     kopf(
@@ -1016,14 +1158,231 @@ pub fn auswertung_schueler(
         Some(&k.bezeichnung),
     );
     ergebnis_kasten(&mut d, ewh, &z);
-    bewertung_und_raster(&mut d, ewh, &bew, &z, true, stil);
-    einzelheiten(&mut d, ewh, &bew, true, stil, Some(&abschriften));
     if let Some(f) = p.feedback(kid)?.filter(|f| !f.text.trim().is_empty()) {
         d.ueberschrift("Gesamtrückmeldung");
         d.absatz(&md_runs(f.text.trim()));
     }
+    aufgaben_schueler(&mut d, ewh, &bew, &abschriften);
     notenschluessel_fuss(&mut d, ewh);
     Ok(d)
+}
+
+/// Schriftgrößen der ausführlichen Auswertung (pt).
+const PDF_TEXT: u32 = 10;
+const PDF_KLEIN: u32 = 9;
+
+fn aufgaben_schueler(
+    d: &mut Doc,
+    ewh: &Erwartungshorizont,
+    bew: &[BewertungZeile],
+    abschriften: &[AbschriftZeile],
+) {
+    use super::docx::{Ausrichtung, Block};
+    d.ueberschrift("Ihre Aufgaben im Einzelnen");
+    d.absatz(&[Run::k(
+        "Zu jeder Aufgabe sehen Sie Ihren Text. Darunter steht, was gelungen ist (✓) und wo BE fehlen (✗): was Sie geschrieben haben, was fehlt oder falsch ist und, wo es kurz geht, wie es richtig wäre.",
+    )
+    .pt(PDF_KLEIN)
+    .grau()]);
+    for a in &ewh.aufgaben {
+        let mut gelungen: Vec<String> = Vec::new();
+        let mut folgefehler = false;
+        let mut kaesten: Vec<Tabelle> = Vec::new();
+        let mut erreicht = 0.0;
+        for e in &a.elemente {
+            let b = bew.iter().find(|b| b.element_id == e.id);
+            let f = b.and_then(|b| b.final_be).unwrap_or(0.0);
+            erreicht += f;
+            let titel = voller_titel(e);
+            if f + 1e-9 >= e.max_be {
+                folgefehler |= b.is_some_and(ist_folgefehler);
+                gelungen.push(titel);
+                continue;
+            }
+            kaesten.push(fehler_kasten(e, b, f, &titel));
+        }
+        let erreicht = erreicht.min(a.max_be);
+        if kaesten.is_empty() {
+            // Volle BE: eine Zeile, ohne Text und Aufgabenstellung
+            let mut runs = vec![
+                Run::f(format!(
+                    "Aufgabe {} · {} von {} BE",
+                    a.nr,
+                    be_text(erreicht),
+                    be_text(a.max_be)
+                )),
+                Run::t("   ✓ alles richtig").pt(PDF_KLEIN),
+            ];
+            if folgefehler {
+                runs.push(
+                    Run::k(" (Folgefehler: Sie haben mit Ihrem eigenen Ergebnis richtig weitergearbeitet.)")
+                        .pt(PDF_KLEIN),
+                );
+            }
+            d.absatz_mit(&runs, Ausrichtung::Links, 200, Some(40));
+            continue;
+        }
+        d.ueberschrift(&format!(
+            "Aufgabe {} · {} von {} BE",
+            a.nr,
+            be_text(erreicht),
+            be_text(a.max_be)
+        ));
+        if !a.text.trim().is_empty() {
+            let mut runs = vec![Run::f("Aufgabe: ").pt(PDF_KLEIN).grau()];
+            runs.extend(
+                md_runs(a.text.trim())
+                    .into_iter()
+                    .map(|r| r.pt(PDF_KLEIN).grau()),
+            );
+            d.bloecke.push(Block::Absatz {
+                runs,
+                ausrichtung: Ausrichtung::Links,
+                vor: 0,
+                nach: Some(80),
+                mit_naechstem: true,
+            });
+        }
+        let text = abschriften
+            .iter()
+            .filter(|x| x.aufgabe == a.nr)
+            .map(|x| ohne_streichungen(&x.text))
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        d.bloecke.push(Block::Absatz {
+            runs: vec![Run::f("Ihr Text").pt(PDF_KLEIN).grau()],
+            ausrichtung: Ausrichtung::Links,
+            vor: 40,
+            nach: Some(20),
+            mit_naechstem: true,
+        });
+        if text.is_empty() {
+            d.absatz(&[Run::k("Zu dieser Aufgabe liegt kein Text vor.").pt(PDF_KLEIN)]);
+        } else {
+            // Grau hinterlegt: grenzt den eigenen Text von der Bewertung ab.
+            // Eine Zeile je Absatz, damit lange Texte zwischen den Absätzen
+            // auf die nächste Seite umbrechen können.
+            let zeilen = text
+                .split("\n\n")
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(|t| {
+                    vec![Zelle {
+                        runs: vec![Run::t(t).pt(PDF_KLEIN)],
+                        farbe: Some("F7F7F7".into()),
+                        ..Default::default()
+                    }]
+                })
+                .collect();
+            d.tabelle(&Tabelle {
+                breiten: vec![BREITE],
+                zeilen,
+                ohne_linien: true,
+                ..Default::default()
+            });
+        }
+        if !gelungen.is_empty() {
+            let mut runs = vec![Run::f("✓ Gelungen: ").pt(PDF_KLEIN)];
+            runs.push(Run::t(gelungen.join(" · ")).pt(PDF_KLEIN));
+            if folgefehler {
+                runs.push(
+                    Run::k(" (Folgefehler: Sie haben mit Ihrem eigenen Ergebnis richtig weitergearbeitet, der Fehler wurde nur einmal abgezogen.)")
+                        .pt(PDF_KLEIN),
+                );
+            }
+            // Mit dem ersten Kasten zusammen auf einer Seite
+            d.bloecke.push(Block::Absatz {
+                runs,
+                ausrichtung: Ausrichtung::Links,
+                vor: 80,
+                nach: Some(60),
+                mit_naechstem: true,
+            });
+        }
+        for t in &kaesten {
+            d.tabelle(t);
+        }
+    }
+}
+
+/// Kasten zu einem Element mit fehlenden BE: Kopfzeile, „Ihre Antwort“ neben
+/// „Was fehlt oder falsch ist“, darunter wenn kurz genug „So wäre es richtig“.
+fn fehler_kasten(e: &Element, b: Option<&BewertungZeile>, f: f64, titel: &str) -> Tabelle {
+    let mut kopf = vec![
+        Run::f(format!("✗ {titel}")).pt(PDF_TEXT),
+        Run::t(format!("   {} von {} BE", be_text(f), be_text(e.max_be)))
+            .pt(PDF_KLEIN)
+            .grau(),
+    ];
+    if b.is_some_and(ist_folgefehler) {
+        kopf.push(Run::k("   Folgefehler, nicht doppelt abgezogen").pt(PDF_KLEIN));
+    }
+    let mut zeilen = vec![vec![Zelle {
+        runs: kopf,
+        farbe: Some("F2F2F2".into()),
+        spannen: 2,
+        ..Default::default()
+    }]];
+    let beleg = ohne_streichungen(&b.map(|b| zitat(&b.beleg)).unwrap_or_default());
+    let mut antwort = vec![
+        Run::f("Ihre Antwort").pt(PDF_KLEIN - 1).grau(),
+        Run::t("\n"),
+    ];
+    if beleg.is_empty() {
+        antwort.push(
+            Run::k(if f > 0.0 {
+                "Teilweise erfüllt."
+            } else {
+                "Dazu steht in Ihrer Antwort nichts."
+            })
+            .pt(PDF_KLEIN),
+        );
+    } else {
+        antwort.push(Run::k(format!("„{beleg}“")).pt(PDF_KLEIN));
+    }
+    let hinweis = b.map(anmerkung).unwrap_or_default();
+    let loesung = loesung_kurz(e, titel);
+    let richtig = |text: String| -> Vec<Run> {
+        let mut v = vec![
+            Run::f("So wäre es richtig").pt(PDF_KLEIN - 1).grau(),
+            Run::t("\n"),
+        ];
+        v.extend(md_runs(&text).into_iter().map(|r| r.pt(PDF_KLEIN)));
+        v
+    };
+    let rechts = if !hinweis.is_empty() {
+        let mut v = vec![
+            Run::f("Was fehlt oder falsch ist").pt(PDF_KLEIN - 1).grau(),
+            Run::t("\n"),
+        ];
+        v.extend(md_runs(&hinweis).into_iter().map(|r| r.pt(PDF_KLEIN)));
+        v
+    } else {
+        richtig(loesung.clone().unwrap_or_else(|| titel.to_string()))
+    };
+    zeilen.push(vec![
+        Zelle {
+            runs: antwort,
+            ..Default::default()
+        },
+        Zelle {
+            runs: rechts,
+            ..Default::default()
+        },
+    ]);
+    if let Some(l) = loesung.filter(|_| !hinweis.is_empty()) {
+        zeilen.push(vec![Zelle {
+            runs: richtig(l),
+            spannen: 2,
+            ..Default::default()
+        }]);
+    }
+    Tabelle {
+        breiten: vec![BREITE / 2, BREITE - BREITE / 2],
+        zeilen,
+        ..Default::default()
+    }
 }
 
 /// Feedback als eigene kurze Datei zum Beilegen.
@@ -1638,12 +1997,158 @@ mod tests {
         assert_eq!(dateiname("Edler Kranich"), "Edler_Kranich");
         assert_eq!(dateiname("  "), "Projekt");
     }
+
+    fn element(titel: &str, text: &str) -> Element {
+        Element {
+            id: "x".into(),
+            titel: titel.into(),
+            text: text.into(),
+            max_be: 1.0,
+            art: ElementArt::Raster,
+            afb: None,
+        }
+    }
+
+    #[test]
+    fn gekuerzte_titel_werden_vervollstaendigt() {
+        let e = element(
+            "arbeitet Argumente heraus, die die Aussage stützen, mit …",
+            "arbeitet Argumente heraus, die die Aussage stützen, mit Materialbelegen, z. B.:\n• Marktkonformität",
+        );
+        assert_eq!(
+            voller_titel(&e),
+            "arbeitet Argumente heraus, die die Aussage stützen, mit Materialbelegen"
+        );
+        let e = element(
+            "stellt Zusammenhänge her (wirtschaftlich, politisch, rechtlich, …",
+            "stellt Zusammenhänge her (wirtschaftlich, politisch, rechtlich, sozial), z. B.:",
+        );
+        assert_eq!(
+            voller_titel(&e),
+            "stellt Zusammenhänge her (wirtschaftlich, politisch, rechtlich, sozial)"
+        );
+        // AFB fällt weg, ungekürzte Titel bleiben
+        assert_eq!(
+            voller_titel(&element("klärt die Fachbegriffe (AFB II)", "")),
+            "klärt die Fachbegriffe"
+        );
+        // Passt der Text nicht zum Titel, bleibt der Titel
+        assert_eq!(
+            voller_titel(&element("Fazit …", "Etwas ganz anderes")),
+            "Fazit …"
+        );
+    }
+
+    #[test]
+    fn kurze_loesung_ohne_lehrerhinweise() {
+        let e = element(
+            "Rechenweg und Lösung",
+            "Rechenweg und Lösung: 68.681 ÷ 1.091.946 × 100 ≈ 6,3 % (1 BE) Ebenfalls voll richtig: Rechnung mit 6,4 %.",
+        );
+        assert_eq!(
+            loesung_kurz(&e, "Rechenweg und Lösung").as_deref(),
+            Some("68.681 ÷ 1.091.946 × 100 ≈ 6,3 %")
+        );
+        let e = element(
+            "Erklärung",
+            "Erklärung (1 BE): strukturelle Arbeitslosigkeit (Mismatch): Qualifikation passt nicht (M1). Gleichwertig: regionaler Mismatch. Der BE setzt eine Ursache mit Beleg aus M1 voraus.",
+        );
+        assert_eq!(
+            loesung_kurz(&e, "Erklärung").as_deref(),
+            Some("Strukturelle Arbeitslosigkeit (Mismatch): Qualifikation passt nicht (M1).")
+        );
+        let e = element(
+            "C – Begründung",
+            "C – Begründung: Emissionen sanken trotz Wachstum (grünes Wachstum; vgl. Zusammenfassung, Ziel 3). Beide Zuordnungen sind voll richtig.",
+        );
+        assert_eq!(
+            loesung_kurz(&e, "C – Begründung").as_deref(),
+            Some("Emissionen sanken trotz Wachstum.")
+        );
+        // Listen, Tabellen und lange Texte: keine Kurzfassung
+        assert!(loesung_kurz(&element("A", "z. B.:\n• eins\n• zwei"), "A").is_none());
+        assert!(loesung_kurz(&element("A", "| a | b |\n| --- | --- |"), "A").is_none());
+        assert!(loesung_kurz(&element("A", &"Wort ".repeat(80)), "A").is_none());
+        assert!(loesung_kurz(&element("A", ""), "A").is_none());
+    }
+
+    #[test]
+    fn streichungen_fallen_weg() {
+        assert_eq!(
+            ohne_streichungen("Die EZB [durchgestrichen] strebt an.\n[durchgestrichen]\nEnde"),
+            "Die EZB strebt an.\n\nEnde"
+        );
+    }
 }
 
 #[cfg(test)]
 mod export_tests {
     use super::*;
     use std::io::Read;
+
+    /// Gesamter Text eines Dokuments (Absätze und Tabellenzellen).
+    fn doc_text(d: &Doc) -> String {
+        use super::super::docx::Block;
+        let runs = |r: &[Run]| r.iter().map(|r| r.text.as_str()).collect::<String>();
+        d.bloecke
+            .iter()
+            .map(|b| match b {
+                Block::Absatz { runs: r, .. } => runs(r),
+                Block::Tabelle(t) => t
+                    .zeilen
+                    .iter()
+                    .chain(std::iter::once(&t.kopf))
+                    .flatten()
+                    .map(|z| runs(&z.runs))
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+                _ => String::new(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn auswertung_je_schueler_kurz_und_schuelergerecht() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::super::testdaten::projekt(dir.path());
+        let mut e = p.ewh().unwrap().unwrap();
+        e.aufgaben[0].elemente[1].text =
+            "Indikator: Arbeitslosenquote (1 BE) Gleichwertig: Erwerbstätigenquote.".into();
+        p.save_ewh(&e).unwrap();
+        p.feedback_speichern("k1", "Sie argumentieren sicher.", false)
+            .unwrap();
+        p.abschrift_aendern("k1", "1", "Die Ziele sind [durchgestrichen] Wachstum.")
+            .unwrap();
+        p.conn()
+            .execute(
+                "UPDATE bewertungen SET beleg = 'Wachstum', kommentar = 'Nennen Sie die Quote.'
+                 WHERE klausur_id = 'k1' AND element_id = '1-2'",
+                [],
+            )
+            .unwrap();
+        let d = auswertung_schueler(&p, &e, &p.meta().unwrap(), "k1", "Name").unwrap();
+        let t = doc_text(&d);
+        // Ergebnis und Gesamtrückmeldung vor den Aufgaben
+        let rueck = t.find("Sie argumentieren sicher.").unwrap();
+        assert!(rueck < t.find("Ihre Aufgaben im Einzelnen").unwrap());
+        // Keine doppelten Übersichten: keine Bewertungstabelle, kein Raster
+        assert!(
+            !t.contains("Bewertungsraster") && !t.contains("Punkte fehlen bei"),
+            "{t}"
+        );
+        // Aufgabe 1 mit Text (ohne Streichungen), Antwort, Hinweis und Kurzlösung
+        assert!(t.contains("Ihr Text") && t.contains("Die Ziele sind Wachstum."));
+        assert!(t.contains("✗ Indikator") && t.contains("„Wachstum“"));
+        assert!(t.contains("Nennen Sie die Quote."));
+        assert!(t.contains("So wäre es richtig") && t.contains("Arbeitslosenquote"));
+        assert!(!t.contains("1 BE)") && !t.contains("Gleichwertig"), "{t}");
+        // Aufgabe 2 mit vollen BE: eine Zeile, ohne Text
+        assert!(t.contains("Aufgabe 2 · 6 von 6 BE") && t.contains("alles richtig"));
+        assert_eq!(t.matches("Ihr Text").count(), 1);
+        // Keine AFB in Schülertexten
+        assert!(!t.contains("AFB"), "{t}");
+    }
 
     fn docx_text(pfad: &Path) -> String {
         let mut z = zip::ZipArchive::new(std::fs::File::open(pfad).unwrap()).unwrap();

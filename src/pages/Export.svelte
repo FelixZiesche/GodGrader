@@ -159,7 +159,7 @@
       <label class="einger" title="Bei jeder Teilaufgabe mit fehlenden Punkten steht im Korrekturbogen, was der Erwartungshorizont vorsieht. Ausschalten, wenn noch jemand nachschreibt.">
         <input type="checkbox" bind:checked={optionen.loesungen} disabled={!optionen.korrekturboegen && !optionen.sammeldatei} /> Im Korrekturbogen zeigen, was erwartet war (bei fehlenden Punkten)
       </label>
-      <label title="Je Schüler eine PDF-Datei mit dem eigenen Text zu jeder Aufgabe und der vollständigen Bewertung, ohne Kürzung und ohne Seitenbegrenzung. Zum digitalen Verteilen, Ordner „Auswertungen_PDF“."><input type="checkbox" bind:checked={optionen.pdf_je_schueler} /> Ausführliche Auswertung je Schüler (PDF, mit eigenem Text)</label>
+      <label title="Je Schüler eine PDF-Datei (meist 4–5 Seiten): Ergebnis, Gesamtrückmeldung und zu jeder Aufgabe mit fehlenden BE der eigene Text mit je einem Kasten pro Fehler (Ihre Antwort, was fehlt, wie es richtig wäre). Zum digitalen Verteilen oder Drucken, Ordner „Auswertungen_PDF“."><input type="checkbox" bind:checked={optionen.pdf_je_schueler} /> Ausführliche Auswertung je Schüler (PDF, mit eigenem Text)</label>
       <label><input type="checkbox" bind:checked={optionen.feedback} /> Rückmeldung je Klausur (Word)</label>
       <label><input type="checkbox" bind:checked={optionen.statistik} /> Statistik (Word)</label>
       <label title="Notenschnitt, Notenverteilung, Lösungsquote je Aufgabe mit Anforderungsbereich. Ohne Namen, zum Zeigen vor der Klasse."><input type="checkbox" bind:checked={optionen.praesentation} /> Auswertung für die Klasse (PowerPoint, ohne Namen)</label>
