@@ -31,6 +31,11 @@ pub struct ExportOptionen {
     /// Ausführliche Auswertung je Schüler als PDF (Text des Schülers und
     /// vollständige Bewertung, ohne Kürzung).
     pub pdf_je_schueler: bool,
+    /// Alle Auswertungen in einer PDF zum Drucken, je Schüler auf ein
+    /// Vielfaches von 4 Seiten aufgefüllt (am Drucker „2 Seiten pro Blatt“).
+    pub pdf_sammel: bool,
+    /// Wie `pdf_sammel`, aber GodGrader setzt selbst 2 Seiten pro A4-Querblatt.
+    pub pdf_sammel_zwei: bool,
 }
 
 impl Default for ExportOptionen {
@@ -45,6 +50,8 @@ impl Default for ExportOptionen {
             loesungen: true,
             praesentation: true,
             pdf_je_schueler: false,
+            pdf_sammel: false,
+            pdf_sammel_zwei: false,
         }
     }
 }
@@ -1949,18 +1956,42 @@ pub fn exportieren(p: &Projekt, ordner: &Path, opt: &ExportOptionen) -> Result<E
             None => bericht.ohne_feedback.push(k.bezeichnung.clone()),
         }
     }
-    if opt.pdf_je_schueler {
+    if opt.pdf_je_schueler || opt.pdf_sammel || opt.pdf_sammel_zwei {
         let unter = "Auswertungen_PDF";
-        std::fs::create_dir_all(ordner.join(unter))?;
+        if opt.pdf_je_schueler {
+            std::fs::create_dir_all(ordner.join(unter))?;
+        }
+        let mut alle = Vec::new();
         for k in &freigegeben {
             let d = auswertung_schueler(p, &ewh, &meta, &k.id, label)?;
+            let bytes = super::pdf::doc_zu_pdf(&d)?;
+            if opt.pdf_je_schueler {
+                schreiben(
+                    ordner,
+                    &format!(
+                        "{unter}/Auswertung_{}_{projekt}.pdf",
+                        dateiname(&k.bezeichnung)
+                    ),
+                    &bytes,
+                    &mut bericht,
+                )?;
+            }
+            alle.push(bytes);
+        }
+        // Zum Drucken: jeder Schüler beginnt auf einem neuen Blatt
+        if opt.pdf_sammel {
             schreiben(
                 ordner,
-                &format!(
-                    "{unter}/Auswertung_{}_{projekt}.pdf",
-                    dateiname(&k.bezeichnung)
-                ),
-                &super::pdf::doc_zu_pdf(&d)?,
+                &format!("Auswertungen_alle_{projekt}.pdf"),
+                &super::pdf::sammeln(&alle, false)?,
+                &mut bericht,
+            )?;
+        }
+        if opt.pdf_sammel_zwei {
+            schreiben(
+                ordner,
+                &format!("Auswertungen_alle_{projekt}_2_pro_Blatt.pdf"),
+                &super::pdf::sammeln(&alle, true)?,
                 &mut bericht,
             )?;
         }
@@ -2667,6 +2698,8 @@ mod vorschau {
             Path::new(&ziel),
             &ExportOptionen {
                 pdf_je_schueler: crate::pdfium::pdfium().is_ok(),
+                pdf_sammel: crate::pdfium::pdfium().is_ok(),
+                pdf_sammel_zwei: crate::pdfium::pdfium().is_ok(),
                 ..Default::default()
             },
         )

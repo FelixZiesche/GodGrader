@@ -21,7 +21,7 @@
 
   const merkKey = $derived(`godgrader.exportordner.${projekt?.id ?? ''}`)
   let ordner = $state('')
-  let optionen = $state<ExportOptionen>({ notenliste: true, korrekturboegen: true, sammeldatei: true, feedback: false, statistik: true, klarnamen: true, loesungen: true, praesentation: true, pdf_je_schueler: false })
+  let optionen = $state<ExportOptionen>({ notenliste: true, korrekturboegen: true, sammeldatei: true, feedback: false, statistik: true, klarnamen: true, loesungen: true, praesentation: true, pdf_je_schueler: false, pdf_sammel: false, pdf_sammel_zwei: false })
   let exportiert = $state(false)
   let bericht = $state<ExportBericht | null>(null)
   /** Klausuren, die einem Schüler aus der Klassenliste zugeordnet sind. */
@@ -160,6 +160,8 @@
         <input type="checkbox" bind:checked={optionen.loesungen} disabled={!optionen.korrekturboegen && !optionen.sammeldatei} /> Im Korrekturbogen zeigen, was erwartet war (bei fehlenden Punkten)
       </label>
       <label title="Je Schüler eine PDF-Datei (meist 4–5 Seiten): Ergebnis, Gesamtrückmeldung und zu jeder Aufgabe mit fehlenden BE der eigene Text mit je einem Kasten pro Fehler (Ihre Antwort, was fehlt, wie es richtig wäre). Zum digitalen Verteilen oder Drucken, Ordner „Auswertungen_PDF“."><input type="checkbox" bind:checked={optionen.pdf_je_schueler} /> Ausführliche Auswertung je Schüler (PDF, mit eigenem Text)</label>
+      <label class="einger" title="Alle ausführlichen Auswertungen in einer PDF. GodGrader setzt je 2 Seiten verkleinert nebeneinander auf ein A4-Querblatt und füllt jeden Schüler mit Leerseiten auf, sodass jeder auf einem neuen Blatt beginnt. Drucken: beidseitig, an der kurzen Kante wenden, sonst nichts einstellen."><input type="checkbox" bind:checked={optionen.pdf_sammel_zwei} /> Alle Auswertungen zum Drucken, 2 Seiten pro Blatt fertig gesetzt (PDF)</label>
+      <label class="einger" title="Alle ausführlichen Auswertungen in einer PDF mit normalen A4-Seiten. Jeder Schüler wird mit Leerseiten auf 4, 8, 12 … Seiten aufgefüllt. Drucken: beidseitig und am Drucker „2 Seiten pro Blatt“ einstellen, dann beginnt jeder Schüler auf einem neuen Blatt."><input type="checkbox" bind:checked={optionen.pdf_sammel} /> Alle Auswertungen zum Drucken, normale Seiten für „2 pro Blatt“ am Drucker (PDF)</label>
       <label><input type="checkbox" bind:checked={optionen.feedback} /> Rückmeldung je Klausur (Word)</label>
       <label><input type="checkbox" bind:checked={optionen.statistik} /> Statistik (Word)</label>
       <label title="Notenschnitt, Notenverteilung, Lösungsquote je Aufgabe mit Anforderungsbereich. Ohne Namen, zum Zeigen vor der Klasse."><input type="checkbox" bind:checked={optionen.praesentation} /> Auswertung für die Klasse (PowerPoint, ohne Namen)</label>
