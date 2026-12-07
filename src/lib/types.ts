@@ -431,7 +431,7 @@ export interface FeedbackZeile { klausur_id: string; text: string; ki_text: stri
 export interface FeedbackEintrag { klausur_id: string; bezeichnung: string; status: KlausurStatus; feedback: FeedbackZeile | null }
 export interface FeedbackErgebnis { erzeugt: number; fehler: string[]; kosten: number; budget_erreicht: boolean }
 
-export interface ExportOptionen { notenliste: boolean; korrekturboegen: boolean; sammeldatei: boolean; feedback: boolean; statistik: boolean; klarnamen: boolean; loesungen: boolean; praesentation: boolean; pdf_je_schueler: boolean }
+export interface ExportOptionen { notenliste: boolean; korrekturboegen: boolean; sammeldatei: boolean; feedback: boolean; statistik: boolean; klarnamen: boolean; loesungen: boolean; praesentation: boolean; pdf_je_schueler: boolean; pdf_sammel: boolean; pdf_sammel_zwei: boolean }
 
 // ---- Namenserkennung ----
 export interface Schueler { id: string; vorname: string; nachname: string; pseudonym: string }

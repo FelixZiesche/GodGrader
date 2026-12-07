@@ -336,9 +336,111 @@ pub fn doc_zu_pdf(d: &Doc) -> Result<Vec<u8>> {
     s.doc.save_to_bytes().map_err(fehler)
 }
 
+/// Seiten je Blatt beim beidseitigen Druck mit 2 Seiten pro Blattseite.
+pub const SEITEN_JE_BLATT: usize = 4;
+
+/// Sammel-PDF zum Drucken: alle Einzel-PDFs hintereinander, jedes mit
+/// Leerseiten auf ein Vielfaches von 4 Seiten aufgefüllt. So beginnt beim
+/// beidseitigen Druck mit 2 Seiten pro Blattseite jeder Schüler auf einem
+/// neuen Blatt. `zwei_pro_blatt`: GodGrader setzt selbst je 2 Seiten
+/// verkleinert (A5) nebeneinander auf A4 quer, dann muss am Drucker nur
+/// „beidseitig, kurze Kante“ eingestellt werden.
+pub fn sammeln(einzeln: &[Vec<u8>], zwei_pro_blatt: bool) -> Result<Vec<u8>> {
+    let pdfium = crate::pdfium::pdfium()?;
+    let mut ziel = pdfium.create_new_pdf().map_err(fehler)?;
+    for bytes in einzeln {
+        let quelle = pdfium
+            .load_pdf_from_byte_slice(bytes, None)
+            .map_err(fehler)?;
+        ziel.pages_mut().append(&quelle).map_err(fehler)?;
+        while !(ziel.pages().len() as usize).is_multiple_of(SEITEN_JE_BLATT) {
+            ziel.pages_mut()
+                .create_page_at_end(PdfPagePaperSize::a4())
+                .map_err(fehler)?;
+        }
+    }
+    if ziel.pages().is_empty() {
+        ziel.pages_mut()
+            .create_page_at_end(PdfPagePaperSize::a4())
+            .map_err(fehler)?;
+    }
+    if zwei_pro_blatt {
+        let quer = ziel
+            .pages()
+            .tile_into_new_document(1, 2, PdfPagePaperSize::a4().rotate())
+            .map_err(fehler)?;
+        quer.save_to_bytes().map_err(fehler)
+    } else {
+        ziel.save_to_bytes().map_err(fehler)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Testdokument mit `n` Seiten, jede Seite mit „Schüler x Seite y“.
+    fn testdokument(schueler: &str, n: usize) -> Vec<u8> {
+        let mut d = Doc::neu();
+        for i in 1..=n {
+            if i > 1 {
+                d.seitenumbruch();
+            }
+            d.absatz(&[Run::t(format!("{schueler} Seite {i}"))]);
+        }
+        doc_zu_pdf(&d).unwrap()
+    }
+
+    #[test]
+    fn sammel_pdf_jeder_schueler_auf_neuem_blatt() {
+        if crate::pdfium::pdfium().is_err() {
+            eprintln!("PDFium fehlt, Test übersprungen");
+            return;
+        }
+        let einzeln = vec![
+            testdokument("Anna", 5),
+            testdokument("Ben", 4),
+            testdokument("Cem", 1),
+        ];
+        let pdfium = crate::pdfium::pdfium().unwrap();
+        // Normale Seiten: 5 → 8, 4 → 4, 1 → 4
+        let normal = sammeln(&einzeln, false).unwrap();
+        let doc = pdfium.load_pdf_from_byte_vec(normal, None).unwrap();
+        assert_eq!(doc.pages().len(), 16);
+        let text = |i: i32| doc.pages().get(i).unwrap().text().unwrap().all();
+        assert!(text(0).contains("Anna Seite 1"));
+        assert!(text(4).contains("Anna Seite 5"));
+        assert!(text(5).trim().is_empty() && text(7).trim().is_empty());
+        assert!(text(8).contains("Ben Seite 1"));
+        assert!(text(12).contains("Cem Seite 1"));
+        // Zwei pro Blatt: halb so viele Seiten, A4 quer, nie zwei Schüler
+        // auf einem Blatt (= 2 aufeinanderfolgende Seiten ab gerader Zahl)
+        let zwei = sammeln(&einzeln, true).unwrap();
+        if let Ok(z) = std::env::var("GODGRADER_PDF_TEST") {
+            std::fs::write(z, &zwei).unwrap();
+        }
+        let doc = pdfium.load_pdf_from_byte_vec(zwei, None).unwrap();
+        assert_eq!(doc.pages().len(), 8);
+        let seite = doc.pages().get(0).unwrap();
+        assert!(seite.width().value > seite.height().value, "A4 quer");
+        let blaetter: Vec<String> = (0..8)
+            .step_by(2)
+            .map(|i| {
+                let t = |j: i32| doc.pages().get(j).unwrap().text().unwrap().all();
+                format!("{} {}", t(i), t(i + 1))
+            })
+            .collect();
+        for blatt in &blaetter {
+            let namen = ["Anna", "Ben", "Cem"]
+                .iter()
+                .filter(|n| blatt.contains(*n))
+                .count();
+            assert!(namen <= 1, "zwei Schüler auf einem Blatt: {blatt}");
+        }
+        assert!(blaetter[0].contains("Anna Seite 1") && blaetter[0].contains("Anna Seite 4"));
+        assert!(blaetter[2].contains("Ben Seite 1"));
+        assert!(blaetter[3].contains("Cem Seite 1"));
+    }
 
     /// Kleine Tabellen werden nicht zerrissen, Überschriften bleiben mit
     /// allem zusammen, was an ihnen hängt.

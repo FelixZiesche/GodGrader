@@ -228,6 +228,12 @@ geändert haben. Liegt der Anteil schlechter Noten über Ihrer Warnschwelle, ers
      kurz geht, „So wäre es richtig“ (ohne BE-Angaben und Hinweise an die Lehrkraft; die vollständige Musterlösung
      zeigen Sie im Unterricht). Aufgaben mit vollen BE stehen nur als eine Zeile da. Kästen werden nicht über
      Seiten zerrissen. GodGrader erzeugt die PDFs selbst, Word wird dafür nicht gebraucht.
+   - **Alle Auswertungen zum Drucken** (zwei Häkchen, auch zusammen wählbar): eine PDF mit allen Schülern.
+     Jeder Schüler wird mit Leerseiten auf 4, 8, 12 … Seiten aufgefüllt, damit beim beidseitigen Druck mit
+     2 Seiten pro Blattseite nie zwei Schüler auf einem Blatt landen.
+     - **2 Seiten pro Blatt fertig gesetzt**: GodGrader stellt je 2 Seiten verkleinert nebeneinander auf ein
+       A4-Querblatt. Drucken Sie beidseitig und wenden Sie an der kurzen Kante, sonst nichts einstellen.
+     - **Normale Seiten**: A4 hoch. Stellen Sie am Drucker beidseitig und „2 Seiten pro Blatt“ ein.
    - **Rückmeldung** je Klausur (Word)
    - **Statistik** (Word)
 3. Klicken Sie auf **Ordner wählen …** und dann auf **Exportieren**. Mit **Ordner öffnen** sehen Sie die Dateien.
