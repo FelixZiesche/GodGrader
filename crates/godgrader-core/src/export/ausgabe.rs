@@ -39,6 +39,8 @@ pub struct ExportOptionen {
     /// Korrektur auf dem Scan: Haken und Kreuze direkt auf den eingescannten
     /// Seiten (PDF je Schüler). Die Stellen sucht vorher das Lese-Modell.
     pub pdf_scan: bool,
+    /// Begründungen, BE und Randnotizen in den PDFs wie von Hand geschrieben.
+    pub handschrift: bool,
 }
 
 impl Default for ExportOptionen {
@@ -56,6 +58,7 @@ impl Default for ExportOptionen {
             pdf_sammel: false,
             pdf_sammel_zwei: false,
             pdf_scan: false,
+            handschrift: false,
         }
     }
 }
@@ -1156,6 +1159,7 @@ pub fn auswertung_schueler(
     meta: &ProjektMeta,
     kid: &str,
     label: &str,
+    hand: bool,
 ) -> Result<Doc> {
     let k = p.klausur(kid)?;
     let bew = p.bewertungen(kid)?;
@@ -1176,7 +1180,7 @@ pub fn auswertung_schueler(
         d.ueberschrift("Gesamtrückmeldung");
         d.absatz(&md_runs(f.text.trim()));
     }
-    aufgaben_schueler(&mut d, ewh, &bew, &abschriften);
+    aufgaben_schueler(&mut d, ewh, &bew, &abschriften, hand);
     notenschluessel_fuss(&mut d, ewh);
     Ok(d)
 }
@@ -1190,9 +1194,11 @@ fn aufgaben_schueler(
     ewh: &Erwartungshorizont,
     bew: &[BewertungZeile],
     abschriften: &[AbschriftZeile],
+    hand: bool,
 ) {
     use super::docx::{Ausrichtung, Block};
     use super::haken::{self, Marke, GRUEN, ROT};
+    let h = |r: Run| if hand { r.hand() } else { r };
     let farbig = |r: Run, f: &str| Run {
         farbe: Some(f.to_string()),
         ..r
@@ -1342,7 +1348,7 @@ fn aufgaben_schueler(
             // Grau hinterlegt: grenzt den eigenen Text von der Bewertung ab.
             // Eine Zeile je Absatz, damit lange Texte zwischen den Absätzen
             // auf die nächste Seite umbrechen können.
-            let zeilen = haken::markierte_absaetze(&text, &marken, PDF_KLEIN)
+            let zeilen = haken::markierte_absaetze(&text, &marken, PDF_KLEIN, hand)
                 .into_iter()
                 .map(|runs| {
                     vec![Zelle {
@@ -1387,7 +1393,7 @@ fn aufgaben_schueler(
             }
             let (_, _, zeichen, grund, _) = haken_zu(e, *b, *f);
             let runs_kopf = farbig(
-                Run::f(format!("✗ {titel} · {}", &zeichen["✗ ".len()..])).pt(PDF_KLEIN),
+                h(Run::f(format!("✗ {titel} · {}", &zeichen["✗ ".len()..])).pt(PDF_KLEIN)),
                 ROT,
             );
             let mut runs = vec![runs_kopf];
@@ -1397,7 +1403,7 @@ fn aufgaben_schueler(
                 grund
             };
             if !grund.is_empty() {
-                runs.push(farbig(Run::t(format!(": {grund}")).pt(PDF_KLEIN), ROT));
+                runs.push(farbig(h(Run::t(format!(": {grund}")).pt(PDF_KLEIN)), ROT));
             }
             zeilen_unten.push(runs);
         }
@@ -1420,7 +1426,7 @@ fn aufgaben_schueler(
             }
             let beleg_da = b.is_some_and(|b| !zitat(&b.beleg).is_empty());
             let antwort_zeigen = !gefunden[i] && beleg_da;
-            if let Some(t) = fehler_kasten(e, *b, *f, titel, antwort_zeigen, gekuerzt[i]) {
+            if let Some(t) = fehler_kasten(e, *b, *f, titel, antwort_zeigen, gekuerzt[i], hand) {
                 d.tabelle(&t);
             }
         }
@@ -1439,6 +1445,7 @@ fn fehler_kasten(
     titel: &str,
     antwort_zeigen: bool,
     hinweis_zeigen: bool,
+    hand: bool,
 ) -> Option<Tabelle> {
     use super::haken::ROT;
     let mut kopf = vec![
@@ -1476,7 +1483,17 @@ fn fehler_kasten(
             Run::f("Was fehlt oder falsch ist").pt(PDF_KLEIN - 1).grau(),
             Run::t("\n"),
         ];
-        v.extend(md_runs(text).into_iter().map(|r| r.pt(PDF_KLEIN)));
+        v.extend(md_runs(text).into_iter().map(|r| {
+            let r = r.pt(PDF_KLEIN);
+            if hand {
+                Run {
+                    farbe: Some(ROT.into()),
+                    ..r.hand()
+                }
+            } else {
+                r
+            }
+        }));
         v
     };
     if !antwort_zeigen {
@@ -1583,6 +1600,7 @@ pub fn scan_korrektur(
     ewh: &Erwartungshorizont,
     kid: &str,
     label: &str,
+    hand: bool,
 ) -> Result<(Vec<u8>, usize)> {
     use super::haken::{GRUEN, ROT};
     use super::pdf::{ScanMarke, ScanSeite};
@@ -1621,6 +1639,7 @@ pub fn scan_korrektur(
         farbe: Some(f.to_string()),
         ..r
     };
+    let h = |r: Run| if hand { r.hand() } else { r };
     let mut ohne = 0;
     for a in &ewh.aufgaben {
         for e in &a.elemente {
@@ -1703,7 +1722,7 @@ pub fn scan_korrektur(
                 runs.push(farbig(Run::f(format!("{haken} ")).pt(9), GRUEN));
             }
             runs.push(farbig(
-                Run::f(zeichen).pt(9),
+                h(Run::f(zeichen).pt(9)),
                 if voll { GRUEN } else { ROT },
             ));
             let grund = if !voll && grund.is_empty() && f == 0.0 {
@@ -1712,7 +1731,7 @@ pub fn scan_korrektur(
                 grund
             };
             if !grund.is_empty() {
-                runs.push(farbig(Run::t(format!(": {grund}")).pt(9), ROT));
+                runs.push(farbig(h(Run::t(format!(": {grund}")).pt(9)), ROT));
             }
             rest.push(runs);
         }
@@ -1739,7 +1758,10 @@ pub fn scan_korrektur(
         farbig(Run::t("   ✓ richtig  ").pt(9), GRUEN),
         farbig(Run::t("✗ BE fehlen, mit Begründung").pt(9), ROT),
     ];
-    Ok((super::pdf::scan_mit_haken(&kopf, &seiten, &rest)?, ohne))
+    Ok((
+        super::pdf::scan_mit_haken(&kopf, &seiten, &rest, hand)?,
+        ohne,
+    ))
 }
 
 /// Feedback als eigene kurze Datei zum Beilegen.
@@ -2313,7 +2335,7 @@ pub fn exportieren(p: &Projekt, ordner: &Path, opt: &ExportOptionen) -> Result<E
         }
         let mut alle = Vec::new();
         for k in &freigegeben {
-            let d = auswertung_schueler(p, &ewh, &meta, &k.id, label)?;
+            let d = auswertung_schueler(p, &ewh, &meta, &k.id, label, opt.handschrift)?;
             let bytes = super::pdf::doc_zu_pdf(&d)?;
             if opt.pdf_je_schueler {
                 schreiben(
@@ -2351,7 +2373,7 @@ pub fn exportieren(p: &Projekt, ordner: &Path, opt: &ExportOptionen) -> Result<E
         std::fs::create_dir_all(ordner.join(unter))?;
         let mut ohne_stelle = 0;
         for k in &freigegeben {
-            let (bytes, ohne) = scan_korrektur(p, &ewh, &k.id, label)?;
+            let (bytes, ohne) = scan_korrektur(p, &ewh, &k.id, label, opt.handschrift)?;
             ohne_stelle += ohne;
             schreiben(
                 ordner,
@@ -2531,7 +2553,7 @@ mod export_tests {
                 [],
             )
             .unwrap();
-        let d = auswertung_schueler(&p, &e, &p.meta().unwrap(), "k1", "Name").unwrap();
+        let d = auswertung_schueler(&p, &e, &p.meta().unwrap(), "k1", "Name", false).unwrap();
         let t = doc_text(&d);
         // Ergebnis und Gesamtrückmeldung vor den Aufgaben
         let rueck = t.find("Sie argumentieren sicher.").unwrap();
@@ -2594,13 +2616,55 @@ mod export_tests {
                    WHERE klausur_id = 'k1' AND element_id = '1-2';",
             )
             .unwrap();
-        let d = auswertung_schueler(&p, &e, &p.meta().unwrap(), "k1", "Name").unwrap();
+        let d = auswertung_schueler(&p, &e, &p.meta().unwrap(), "k1", "Name", false).unwrap();
         let t = doc_text(&d);
         assert!(
             t.contains("Ziele sind ✓ Wachstum ✓ und Stabilität. ✓ 2 BE Die Quote fehlt. ✗ 1 von 2 BE: Nennen Sie die Quote."),
             "{t}"
         );
         assert!(!t.contains("Gelungen"), "{t}");
+    }
+
+    #[test]
+    fn handschrift_nur_fuer_kommentare() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::super::testdaten::projekt(dir.path());
+        let e = p.ewh().unwrap().unwrap();
+        p.abschrift_aendern("k1", "1", "Ziele sind Wachstum. Die Quote fehlt.")
+            .unwrap();
+        p.conn()
+            .execute(
+                "UPDATE bewertungen SET beleg = 'Die Quote fehlt', kommentar = 'Nennen Sie die Quote.'
+                 WHERE klausur_id = 'k1' AND element_id = '1-2'",
+                [],
+            )
+            .unwrap();
+        use super::super::docx::Block;
+        let hand_runs = |hand: bool| -> Vec<String> {
+            let d = auswertung_schueler(&p, &e, &p.meta().unwrap(), "k1", "Name", hand).unwrap();
+            let mut v = Vec::new();
+            let mut nimm = |runs: &[Run]| {
+                v.extend(runs.iter().filter(|r| r.hand).map(|r| r.text.clone()));
+            };
+            for b in &d.bloecke {
+                match b {
+                    Block::Absatz { runs, .. } => nimm(runs),
+                    Block::Tabelle(t) => t
+                        .zeilen
+                        .iter()
+                        .chain(std::iter::once(&t.kopf))
+                        .flatten()
+                        .for_each(|z| nimm(&z.runs)),
+                    _ => {}
+                }
+            }
+            v
+        };
+        assert!(hand_runs(false).is_empty());
+        let h = hand_runs(true).join("|");
+        // Begründung in Handschrift, Schülertext und Überschriften nicht
+        assert!(h.contains("Nennen Sie die Quote."), "{h}");
+        assert!(!h.contains("Wachstum") && !h.contains("Aufgabe"), "{h}");
     }
 
     fn docx_text(pfad: &Path) -> String {
@@ -3263,6 +3327,7 @@ mod vorschau {
             Path::new(&ziel),
             &ExportOptionen {
                 pdf_scan: mit_scan,
+                handschrift: std::env::var("GODGRADER_HAND").is_ok(),
                 pdf_je_schueler: crate::pdfium::pdfium().is_ok(),
                 pdf_sammel: crate::pdfium::pdfium().is_ok(),
                 pdf_sammel_zwei: crate::pdfium::pdfium().is_ok(),

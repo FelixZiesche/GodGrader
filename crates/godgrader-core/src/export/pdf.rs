@@ -13,6 +13,8 @@ use crate::{Error, Result};
 
 const REGULAR: &[u8] = include_bytes!("../../fonts/GoogleSans-Regular.ttf");
 const FETT: &[u8] = include_bytes!("../../fonts/GoogleSans-Bold.ttf");
+/// Handschrift für Kommentare (Caveat Medium, Teilmenge, OFL).
+const HAND: &[u8] = include_bytes!("../../fonts/Caveat-Medium.ttf");
 
 // A4 und Ränder in Twips (wie docx.rs)
 const SEITE_B: u32 = 11906;
@@ -46,12 +48,25 @@ fn zeichen_ersetzen(s: &str) -> String {
         .collect()
 }
 
+/// Wie [`zeichen_ersetzen`], für die Handschrift.
+fn hand_ersetzen(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\t' => ' ',
+            c if c.is_whitespace() || super::seiten::hat_hand_zeichen(c) => c,
+            '–' | '—' => '-',
+            _ => '?',
+        })
+        .collect()
+}
+
 struct Satz<'a> {
     doc: PdfDocument<'a>,
     seite: Option<PdfPage<'a>>,
     y: u32,
     regular: PdfFontToken,
     fett: PdfFontToken,
+    hand: PdfFontToken,
 }
 
 impl<'a> Satz<'a> {
@@ -132,7 +147,11 @@ impl<'a> Satz<'a> {
         groesse: f32,
         f: PdfColor,
     ) -> Result<()> {
-        let text = zeichen_ersetzen(&r.text);
+        let text = if r.hand {
+            hand_ersetzen(&r.text)
+        } else {
+            zeichen_ersetzen(&r.text)
+        };
         if text.trim().is_empty() {
             return Ok(());
         }
@@ -143,7 +162,13 @@ impl<'a> Satz<'a> {
             ..r.clone()
         });
         let text = text[vorne.len()..].to_string();
-        let font = if r.fett { self.fett } else { self.regular };
+        let font = if r.hand {
+            self.hand
+        } else if r.fett {
+            self.fett
+        } else {
+            self.regular
+        };
         let mut obj = PdfPageTextObject::new(&self.doc, &text, font, PdfPoints::new(groesse))
             .map_err(fehler)?;
         obj.set_fill_color(f).map_err(fehler)?;
@@ -414,12 +439,17 @@ pub fn doc_zu_pdf(d: &Doc) -> Result<Vec<u8>> {
         .fonts_mut()
         .load_true_type_from_bytes(FETT, true)
         .map_err(fehler)?;
+    let hand = doc
+        .fonts_mut()
+        .load_true_type_from_bytes(HAND, true)
+        .map_err(fehler)?;
     let mut s = Satz {
         doc,
         seite: None,
         y: RAND_O,
         regular,
         fett,
+        hand,
     };
     let breite = SEITE_B - RAND_L - 851;
     let bloecke = &d.bloecke;
@@ -720,7 +750,13 @@ impl Satz<'_> {
 /// eine rote Unterstreichung mit rotem Kreuz (fehlende BE), am rechten Rand
 /// die BE und eine kurze rote Begründung. `kopf`: Zeile oben auf der ersten
 /// Seite. `rest`: Bewertungen ohne gefundene Stelle, auf einer Seite am Ende.
-pub fn scan_mit_haken(kopf: &[Run], seiten: &[ScanSeite], rest: &[Vec<Run>]) -> Result<Vec<u8>> {
+/// `handschrift`: Randnotizen in Handschrift statt Druckschrift.
+pub fn scan_mit_haken(
+    kopf: &[Run],
+    seiten: &[ScanSeite],
+    rest: &[Vec<Run>],
+    handschrift: bool,
+) -> Result<Vec<u8>> {
     use super::haken::{GRUEN, ROT};
     let pdfium = crate::pdfium::pdfium()?;
     let mut doc = pdfium.create_new_pdf().map_err(fehler)?;
@@ -732,12 +768,17 @@ pub fn scan_mit_haken(kopf: &[Run], seiten: &[ScanSeite], rest: &[Vec<Run>]) -> 
         .fonts_mut()
         .load_true_type_from_bytes(FETT, true)
         .map_err(fehler)?;
+    let hand = doc
+        .fonts_mut()
+        .load_true_type_from_bytes(HAND, true)
+        .map_err(fehler)?;
     let mut s = Satz {
         doc,
         seite: None,
         y: RAND_O,
         regular,
         fett,
+        hand,
     };
     let spalte_x = (SEITE_B - SCAN_RAND - SCAN_SPALTE) as f64;
     let bild_breite_max = SEITE_B - 2 * SCAN_RAND - SCAN_SPALTE - 150;
@@ -843,14 +884,15 @@ pub fn scan_mit_haken(kopf: &[Run], seiten: &[ScanSeite], rest: &[Vec<Run>]) -> 
                     ..Run::f(format!("{} ", m.rand_haken)).pt(SCAN_PT)
                 });
             }
+            let h = |r: Run| if handschrift { r.hand() } else { r };
             runs.push(Run {
                 farbe: Some(f.into()),
-                ..Run::f(m.zeichen.clone()).pt(SCAN_PT)
+                ..h(Run::f(m.zeichen.clone()).pt(SCAN_PT))
             });
             if !m.grund.is_empty() {
                 runs.push(Run {
                     farbe: Some(ROT.into()),
-                    ..Run::t(format!(": {}", m.grund)).pt(SCAN_PT)
+                    ..h(Run::t(format!(": {}", m.grund)).pt(SCAN_PT))
                 });
             }
             frei_ab = s.block_bei(&runs, spalte_x, ziel, SCAN_SPALTE)? + 80;

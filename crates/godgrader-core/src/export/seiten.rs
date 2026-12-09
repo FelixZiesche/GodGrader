@@ -542,6 +542,25 @@ fn zeichen(c: char, fett: bool) -> u32 {
     }
 }
 
+/// Ist das Zeichen in der Handschrift vorhanden?
+pub fn hat_hand_zeichen(c: char) -> bool {
+    super::hand_breiten::HAND_ZEICHEN
+        .binary_search_by(|(z, _)| z.cmp(&c))
+        .is_ok()
+}
+
+/// Breite eines Zeichens eines Runs in Twips (ohne Zuschlag), auch für
+/// Handschrift.
+pub fn zeichen_twips_run(c: char, r: &Run, halbpunkte: u32) -> f64 {
+    if r.hand && !matches!(c, '✓' | '✗' | '✘' | '\t') {
+        let t = super::hand_breiten::HAND_ZEICHEN;
+        if let Ok(i) = t.binary_search_by(|(z, _)| z.cmp(&c)) {
+            return t[i].1 as f64 / 1000.0 * halbpunkte as f64 * 10.0;
+        }
+    }
+    zeichen_twips(c, r.fett, halbpunkte)
+}
+
 /// Breite eines Zeichens in Twips (ohne Zuschlag).
 pub fn zeichen_twips(c: char, fett: bool, halbpunkte: u32) -> f64 {
     if c == '\t' {
@@ -553,7 +572,7 @@ pub fn zeichen_twips(c: char, fett: bool, halbpunkte: u32) -> f64 {
 /// Breite eines Runs in Twips (ohne Zuschlag), z. B. zum Zeichnen.
 pub fn breite_twips(r: &Run) -> f64 {
     let hp = r.groesse.unwrap_or(22);
-    r.text.chars().map(|c| zeichen_twips(c, r.fett, hp)).sum()
+    r.text.chars().map(|c| zeichen_twips_run(c, r, hp)).sum()
 }
 
 /// Bricht die Runs in Zeilen für eine Spalte der Breite `breite` (Twips) um,
@@ -571,6 +590,7 @@ pub fn umbrechen(runs: &[Run], breite: u32) -> Vec<Vec<Run>> {
                 && letzt.kursiv == r.kursiv
                 && letzt.groesse == r.groesse
                 && letzt.farbe == r.farbe
+                && letzt.hand == r.hand
             {
                 letzt.text.push(c);
                 return;
@@ -617,7 +637,7 @@ pub fn umbrechen(runs: &[Run], breite: u32) -> Vec<Vec<Run>> {
     for (ri, r) in runs.iter().enumerate() {
         let hp = r.groesse.unwrap_or(22);
         for c in r.text.chars() {
-            let w = zeichen_twips(c, r.fett, hp) * BREITEN_ZUSCHLAG;
+            let w = zeichen_twips_run(c, r, hp) * BREITEN_ZUSCHLAG;
             match c {
                 '\n' => {
                     wort_setzen(&mut wort, &mut zeilen, &mut zeile_b);
