@@ -34,11 +34,14 @@ CREATE TABLE IF NOT EXISTS verortungen (
     x0 REAL NOT NULL DEFAULT 0,
     y1 REAL NOT NULL DEFAULT 0,
     x1 REAL NOT NULL DEFAULT 0,
-    PRIMARY KEY (klausur_id, element_id)
+    ey REAL NOT NULL DEFAULT -1,
+    ex REAL NOT NULL DEFAULT -1,
+    PRIMARY KEY (klausur_id, element_id, beleg)
 );
+ALTER TABLE bewertungen ADD COLUMN treffer TEXT NOT NULL DEFAULT '[]';
 ";
 
-pub const PROMPT: &str = "Du findest Textstellen auf Fotos handschriftlicher Klausurseiten. Du bekommst die Seitenbilder (Bild 1, Bild 2 …) und nummerierte Zitate aus der Abschrift dieser Seiten. Suche zu jedem Zitat die Stelle, an der es handschriftlich steht. Die Abschrift kann kleine Abweichungen haben (Rechtschreibung, Satzzeichen, zusammengefügte Trennungen). Gib das Bild an und einen Rahmen um die ganze Stelle: box = [ymin, xmin, ymax, xmax] als ganze Zahlen von 0 bis 1000, bezogen auf Höhe und Breite des Bildes (oben links = 0, 0). Reicht ein Zitat über mehrere Zeilen, umfasst der Rahmen alle diese Zeilen. Findest du ein Zitat nicht sicher, setze bild auf 0 und box auf [0, 0, 0, 0]. Antworte nur mit JSON nach dem vorgegebenen Schema.";
+pub const PROMPT: &str = "Du findest Textstellen auf Fotos handschriftlicher Klausurseiten. Du bekommst die Seitenbilder (Bild 1, Bild 2 …) und nummerierte Zitate aus der Abschrift dieser Seiten. Suche zu jedem Zitat die Stelle, an der es handschriftlich steht. Die Abschrift kann kleine Abweichungen haben (Rechtschreibung, Satzzeichen, zusammengefügte Trennungen). Gib das Bild an und einen Rahmen um die ganze Stelle: box = [ymin, xmin, ymax, xmax] als ganze Zahlen von 0 bis 1000, bezogen auf Höhe und Breite des Bildes (oben links = 0, 0). Reicht ein Zitat über mehrere Zeilen, umfasst der Rahmen alle diese Zeilen. Gib außerdem ende = [y, x] an: den Punkt direkt hinter dem letzten Wort des Zitats (Mitte der Zeilenhöhe), ebenfalls von 0 bis 1000. Findest du ein Zitat nicht sicher, setze bild auf 0, box auf [0, 0, 0, 0] und ende auf [0, 0]. Antworte nur mit JSON nach dem vorgegebenen Schema.";
 
 fn db(e: rusqlite::Error) -> Error {
     Error::Ungueltig(format!("Projektdatenbank: {e}"))
@@ -54,6 +57,9 @@ pub struct Verortung {
     pub x0: f64,
     pub y1: f64,
     pub x1: f64,
+    /// Punkt hinter dem letzten Wort (Anteile); negativ = unbekannt.
+    pub ey: f64,
+    pub ex: f64,
 }
 
 impl Projekt {
@@ -61,7 +67,7 @@ impl Projekt {
         let mut st = self
             .conn()
             .prepare(
-                "SELECT element_id, beleg, seite_id, y0, x0, y1, x1 FROM verortungen WHERE klausur_id = ?1",
+                "SELECT element_id, beleg, seite_id, y0, x0, y1, x1, ey, ex FROM verortungen WHERE klausur_id = ?1",
             )
             .map_err(db)?;
         let v = st
@@ -74,6 +80,8 @@ impl Projekt {
                     x0: r.get(4)?,
                     y1: r.get(5)?,
                     x1: r.get(6)?,
+                    ey: r.get(7)?,
+                    ex: r.get(8)?,
                 })
             })
             .map_err(db)?
@@ -85,11 +93,11 @@ impl Projekt {
     pub fn verortung_speichern(&self, kid: &str, v: &Verortung) -> Result<()> {
         self.conn()
             .execute(
-                "INSERT INTO verortungen (klausur_id, element_id, beleg, seite_id, y0, x0, y1, x1)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(klausur_id, element_id) DO UPDATE SET beleg = excluded.beleg,
+                "INSERT INTO verortungen (klausur_id, element_id, beleg, seite_id, y0, x0, y1, x1, ey, ex)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT(klausur_id, element_id, beleg) DO UPDATE SET
                    seite_id = excluded.seite_id, y0 = excluded.y0, x0 = excluded.x0,
-                   y1 = excluded.y1, x1 = excluded.x1",
+                   y1 = excluded.y1, x1 = excluded.x1, ey = excluded.ey, ex = excluded.ex",
                 params![
                     kid,
                     v.element_id,
@@ -98,24 +106,37 @@ impl Projekt {
                     v.y0,
                     v.x0,
                     v.y1,
-                    v.x1
+                    v.x1,
+                    v.ey,
+                    v.ex
                 ],
             )
             .map_err(db)?;
         Ok(())
     }
 
-    /// Elemente einer Klausur, deren Stelle noch gesucht werden muss:
-    /// (element_id, Zitat). Elemente ohne Zitat brauchen keine Suche.
+    /// Zitate einer Klausur, deren Stelle noch gesucht werden muss:
+    /// (element_id, Zitat). Je Element das Zitat der Bewertung („beleg“)
+    /// und die Treffer (eine Stelle je erreichter BE).
     pub fn offene_verortungen(&self, kid: &str) -> Result<Vec<(String, String)>> {
         let vorh = self.verortungen(kid)?;
-        Ok(self
-            .bewertungen(kid)?
-            .into_iter()
-            .map(|b| (b.element_id, zitat(&b.beleg)))
-            .filter(|(_, z)| !z.is_empty())
-            .filter(|(id, z)| !vorh.iter().any(|v| &v.element_id == id && &v.beleg == z))
-            .collect())
+        let mut aus: Vec<(String, String)> = Vec::new();
+        for b in self.bewertungen(kid)? {
+            let zitate = std::iter::once(&b.beleg)
+                .chain(b.treffer.iter())
+                .map(|z| zitat(z))
+                .filter(|z| !z.is_empty());
+            for z in zitate {
+                let da = vorh
+                    .iter()
+                    .any(|v| v.element_id == b.element_id && v.beleg == z)
+                    || aus.iter().any(|(id, x)| id == &b.element_id && x == &z);
+                if !da {
+                    aus.push((b.element_id.clone(), z));
+                }
+            }
+        }
+        Ok(aus)
     }
 }
 
@@ -139,11 +160,12 @@ pub fn schema(anzahl_bilder: usize) -> Value {
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["nr", "bild", "box"],
+                    "required": ["nr", "bild", "box", "ende"],
                     "properties": {
                         "nr": { "type": "integer" },
                         "bild": { "type": "integer", "minimum": 0, "maximum": anzahl_bilder },
-                        "box": { "type": "array", "items": { "type": "integer" } }
+                        "box": { "type": "array", "items": { "type": "integer" } },
+                        "ende": { "type": "array", "items": { "type": "integer" } }
                     }
                 }
             }
@@ -182,7 +204,7 @@ pub fn body(p: &ModellParameter, bilder: &[Vec<u8>], zitate: &[String], zdr_only
 
 /// Liest die Antwort: je Zitat (Index ab 0) Bildindex (ab 0) und Rahmen in
 /// Anteilen (y0, x0, y1, x1). Unbrauchbare Rahmen gelten als nicht gefunden.
-pub fn antwort_lesen(v: &Value, zitate: usize, bilder: usize) -> Vec<Option<(usize, [f64; 4])>> {
+pub fn antwort_lesen(v: &Value, zitate: usize, bilder: usize) -> Vec<Option<(usize, [f64; 6])>> {
     let mut aus = vec![None; zitate];
     let Some(stellen) = v.get("stellen").and_then(Value::as_array) else {
         return aus;
@@ -198,7 +220,30 @@ pub fn antwort_lesen(v: &Value, zitate: usize, bilder: usize) -> Vec<Option<(usi
         if nr == 0 || nr > zitate || bild == 0 || bild > bilder || b.len() != 4 {
             continue;
         }
-        let r = [b[0], b[1], b[2], b[3]].map(|x| (x / 1000.0).clamp(0.0, 1.0));
+        let r4 = [b[0], b[1], b[2], b[3]].map(|x| (x / 1000.0).clamp(0.0, 1.0));
+        // Endpunkt nur, wenn er im (etwas erweiterten) Rahmen liegt
+        let ende: Vec<f64> = s
+            .get("ende")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_f64)
+                    .map(|x| x / 1000.0)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (ey, ex) = match ende[..] {
+            [y, x]
+                if y >= r4[0] - 0.02
+                    && y <= r4[2] + 0.02
+                    && x >= r4[1] - 0.02
+                    && x <= r4[3] + 0.05 =>
+            {
+                (y.clamp(0.0, 1.0), x.clamp(0.0, 1.0))
+            }
+            _ => (-1.0, -1.0),
+        };
+        let r = [r4[0], r4[1], r4[2], r4[3], ey, ex];
         // Rahmen muss eine Fläche haben
         if r[2] - r[0] < 0.003 || r[3] - r[1] < 0.003 {
             continue;
@@ -338,6 +383,8 @@ pub async fn verorten(
                                     x0: r[1],
                                     y1: r[2],
                                     x1: r[3],
+                                    ey: r[4],
+                                    ex: r[5],
                                 }
                             }
                             None => Verortung {
@@ -348,6 +395,8 @@ pub async fn verorten(
                                 x0: 0.0,
                                 y1: 0.0,
                                 x1: 0.0,
+                                ey: -1.0,
+                                ex: -1.0,
                             },
                         };
                         let _ = pr.verortung_speichern(&kid, &v);
@@ -380,13 +429,13 @@ mod tests {
     #[test]
     fn antwort_mit_rahmen() {
         let v = json!({ "stellen": [
-            { "nr": 1, "bild": 2, "box": [100, 50, 140, 600] },
+            { "nr": 1, "bild": 2, "box": [100, 50, 140, 600], "ende": [130, 300] },
             { "nr": 2, "bild": 0, "box": [0, 0, 0, 0] },
             { "nr": 3, "bild": 9, "box": [1, 1, 50, 50] },
             { "nr": 4, "bild": 1, "box": [10, 10, 10, 400] }
         ]});
         let r = antwort_lesen(&v, 4, 2);
-        assert_eq!(r[0], Some((1, [0.1, 0.05, 0.14, 0.6])));
+        assert_eq!(r[0], Some((1, [0.1, 0.05, 0.14, 0.6, 0.13, 0.3])));
         assert_eq!(r[1], None, "nicht gefunden");
         assert_eq!(r[2], None, "Bild gibt es nicht");
         assert_eq!(r[3], None, "Rahmen ohne Höhe");
@@ -433,10 +482,29 @@ mod tests {
                 x0: 0.0,
                 y1: 0.0,
                 x1: 0.0,
+                ey: -1.0,
+                ex: -1.0,
             },
         )
         .unwrap();
         assert!(p.offene_verortungen("k1").unwrap().is_empty());
+        // Treffer kommen dazu (ohne Doppelte)
+        p.conn()
+            .execute(
+                "UPDATE bewertungen SET treffer = '[\"Wachstum\", \"Stabilität\", \"Stabilität\"]' WHERE klausur_id = 'k1' AND element_id = '1-1'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            p.offene_verortungen("k1").unwrap(),
+            vec![("1-1".to_string(), "Stabilität".to_string())]
+        );
+        p.conn()
+            .execute(
+                "UPDATE bewertungen SET treffer = '[]' WHERE klausur_id = 'k1'",
+                [],
+            )
+            .unwrap();
         // Zitat geändert: neu suchen
         p.conn()
             .execute(

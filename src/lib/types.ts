@@ -300,6 +300,7 @@ export interface BewertungZeile {
   ki_be: number | null
   begruendung: string
   beleg: string
+  treffer?: string[]
   sicherheit: 'hoch' | 'mittel' | 'niedrig' | string
   unsicher: boolean
   zweit_be: number | null

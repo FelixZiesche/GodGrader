@@ -1282,18 +1282,52 @@ fn aufgaben_schueler(
             let beleg = ohne_streichungen(&b.map(|b| zitat(&b.beleg)).unwrap_or_default());
             let (voll, haken, zeichen, grund, kurz) = haken_zu(e, *b, *f);
             gekuerzt[i] = kurz;
-            let Some((start, ende)) = haken::stelle_finden(&text, &beleg) else {
-                continue;
-            };
-            gefunden[i] = true;
-            marken.push(Marke {
-                start,
-                ende,
-                voll,
-                haken,
-                zeichen,
-                grund,
-            });
+            // Je BE ein Haken an der Stelle, die sie gebracht hat
+            let symbole: Vec<char> = haken.chars().collect();
+            let mut gesetzt = 0;
+            let mut letzte: Option<usize> = None;
+            for t in b.map(|b| b.treffer.as_slice()).unwrap_or(&[]) {
+                if gesetzt >= symbole.len() {
+                    break;
+                }
+                let t = ohne_streichungen(&zitat(t));
+                if let Some((start, ende)) = haken::stelle_finden(&text, &t) {
+                    marken.push(Marke {
+                        start,
+                        ende,
+                        voll: true,
+                        haken: symbole[gesetzt].to_string(),
+                        zeichen: String::new(),
+                        grund: String::new(),
+                    });
+                    letzte = Some(marken.len() - 1);
+                    gesetzt += 1;
+                }
+            }
+            let rest: String = symbole[gesetzt..].iter().collect();
+            match haken::stelle_finden(&text, &beleg) {
+                // Fehler (oder noch nicht verteilte Haken) an der zitierten Stelle
+                Some((start, ende)) if !voll || gesetzt == 0 || !rest.is_empty() => {
+                    gefunden[i] = true;
+                    marken.push(Marke {
+                        start,
+                        ende,
+                        voll,
+                        haken: rest,
+                        zeichen,
+                        grund,
+                    });
+                }
+                // Volle BE, alle Haken verteilt: BE hinter den letzten Haken
+                _ if voll && gesetzt > 0 => {
+                    gefunden[i] = true;
+                    if let Some(m) = letzte.and_then(|l| marken.get_mut(l)) {
+                        m.haken.push_str(&rest);
+                        m.zeichen = zeichen;
+                    }
+                }
+                _ => {}
+            }
         }
         d.bloecke.push(Block::Absatz {
             runs: vec![Run::f("Ihr Text").pt(PDF_KLEIN).grau()],
@@ -1593,28 +1627,71 @@ pub fn scan_korrektur(
             let b = bew.iter().find(|b| b.element_id == e.id);
             let f = b.and_then(|b| b.final_be).unwrap_or(0.0);
             let (voll, haken, zeichen, grund, _) = haken_zu(e, b, f);
-            let zt = b.map(|b| zitat(&b.beleg)).unwrap_or_default();
-            let stelle = vort.iter().find(|v| {
-                v.element_id == e.id && !zt.is_empty() && v.beleg == zt && v.seite_id.is_some()
-            });
-            let idx = stelle.and_then(|v| {
-                k.seiten
+            // Gespeicherte Stelle eines Zitats: (Seitenindex, Rahmen)
+            let finde = |z: &str| -> Option<(usize, [f64; 6])> {
+                let z = zitat(z);
+                if z.is_empty() {
+                    return None;
+                }
+                let v = vort
                     .iter()
-                    .position(|s| Some(&s.id) == v.seite_id.as_ref())
-            });
-            if let (Some(v), Some(i)) = (stelle, idx) {
-                seiten[i].marken.push(ScanMarke {
-                    y0: v.y0,
-                    x0: v.x0,
-                    y1: v.y1,
-                    x1: v.x1,
-                    voll,
-                    haken: haken.clone(),
-                    zeichen,
-                    aufgabe: a.nr.clone(),
-                    grund,
-                });
-                continue;
+                    .find(|v| v.element_id == e.id && v.beleg == z && v.seite_id.is_some())?;
+                let i = k
+                    .seiten
+                    .iter()
+                    .position(|s| Some(&s.id) == v.seite_id.as_ref())?;
+                Some((i, [v.y0, v.x0, v.y1, v.x1, v.ey, v.ex]))
+            };
+            let marke = |r: [f64; 6], voll: bool, haken: String| ScanMarke {
+                y0: r[0],
+                x0: r[1],
+                y1: r[2],
+                x1: r[3],
+                ey: r[4],
+                ex: r[5],
+                voll,
+                haken,
+                zeichen: String::new(),
+                rand_haken: String::new(),
+                aufgabe: a.nr.clone(),
+                grund: String::new(),
+            };
+            // Je BE ein Haken an der Stelle, die sie gebracht hat
+            let symbole: Vec<char> = haken.chars().collect();
+            let mut gesetzt = 0;
+            let mut letzte: Option<(usize, usize)> = None;
+            for t in b.map(|b| b.treffer.as_slice()).unwrap_or(&[]) {
+                if gesetzt >= symbole.len() {
+                    break;
+                }
+                if let Some((i, r)) = finde(t) {
+                    seiten[i]
+                        .marken
+                        .push(marke(r, true, symbole[gesetzt].to_string()));
+                    letzte = Some((i, seiten[i].marken.len() - 1));
+                    gesetzt += 1;
+                }
+            }
+            let rest_haken: String = symbole[gesetzt..].iter().collect();
+            match b.and_then(|b| finde(&b.beleg)) {
+                Some((i, r)) if !voll || gesetzt == 0 || !rest_haken.is_empty() => {
+                    let mut m = marke(r, voll, rest_haken);
+                    m.zeichen = zeichen;
+                    m.rand_haken = haken.clone();
+                    m.grund = grund;
+                    seiten[i].marken.push(m);
+                    continue;
+                }
+                _ if voll && gesetzt > 0 => {
+                    if let Some((i, j)) = letzte {
+                        let m = &mut seiten[i].marken[j];
+                        m.haken.push_str(&rest_haken);
+                        m.zeichen = zeichen;
+                        m.rand_haken = haken.clone();
+                    }
+                    continue;
+                }
+                _ => {}
             }
             ohne += 1;
             let titel = voller_titel(e);
@@ -2498,6 +2575,34 @@ mod export_tests {
         assert!(!t.contains("AFB"), "{t}");
     }
 
+    #[test]
+    fn haken_an_den_treffern() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::super::testdaten::projekt(dir.path());
+        let e = p.ewh().unwrap().unwrap();
+        p.abschrift_aendern(
+            "k1",
+            "1",
+            "Ziele sind Wachstum und Stabilität. Die Quote fehlt.",
+        )
+        .unwrap();
+        // 1-1: 2 von 2 BE, je BE ein Treffer; 1-2: 1 von 2 BE
+        p.conn()
+            .execute_batch(
+                "UPDATE bewertungen SET treffer = '[\"Wachstum\", \"Stabilität\"]' WHERE klausur_id = 'k1' AND element_id = '1-1';
+                 UPDATE bewertungen SET beleg = 'Die Quote fehlt', treffer = '[\"Ziele sind\"]', kommentar = 'Nennen Sie die Quote.'
+                   WHERE klausur_id = 'k1' AND element_id = '1-2';",
+            )
+            .unwrap();
+        let d = auswertung_schueler(&p, &e, &p.meta().unwrap(), "k1", "Name").unwrap();
+        let t = doc_text(&d);
+        assert!(
+            t.contains("Ziele sind ✓ Wachstum ✓ und Stabilität. ✓ 2 BE Die Quote fehlt. ✗ 1 von 2 BE: Nennen Sie die Quote."),
+            "{t}"
+        );
+        assert!(!t.contains("Gelungen"), "{t}");
+    }
+
     fn docx_text(pfad: &Path) -> String {
         let mut z = zip::ZipArchive::new(std::fs::File::open(pfad).unwrap()).unwrap();
         let mut s = String::new();
@@ -2551,6 +2656,7 @@ mod export_tests {
             ki_be: Some(1.0),
             begruendung: "Folgefehler: mit 42 richtig weitergerechnet.".into(),
             beleg: String::new(),
+            treffer: vec![],
             sicherheit: "hoch".into(),
             unsicher: false,
             zweit_be: None,
@@ -2788,8 +2894,8 @@ mod vorschau {
             "Soziale Marktwirtschaft im Wandel – Ziele, Marktversagen und Strukturwandel".into(),
         );
         e.aufgaben = vec![
-            auf("1a", 12.0, vec![
-                el("1a-1", "Ziele des Stabilitätsgesetzes", "Preisniveaustabilität, hoher Beschäftigungsstand, außenwirtschaftliches Gleichgewicht, stetiges Wachstum", 9.0, n),
+            auf("1a", 7.0, vec![
+                el("1a-1", "Ziele des Stabilitätsgesetzes", "Preisniveaustabilität, hoher Beschäftigungsstand, außenwirtschaftliches Gleichgewicht, stetiges Wachstum", 4.0, n),
                 el("1a-2", "Zielerreichung", "Umweltschutz: Ziel verfehlt, CO₂-Ausstoß über Zielpfad (M2). Außenwirtschaftliches Gleichgewicht heißt ausgeglichen, **nicht** möglichst hoher Exportüberschuss.", 3.0, n),
             ], false),
             auf("1b", 6.0, vec![
@@ -2838,7 +2944,7 @@ mod vorschau {
         p.save_ewh(&e).unwrap();
         // (element, BE, KI-BE, Begründung, Beleg, Randbemerkung)
         let werte: &[(&str, f64, f64, &str, &str, &str)] = &[
-            ("1a-1", 9.0, 9.0, "", "Preisniveaustabilität, hoher Beschäftigungsstand, außenwirtschaftliches Gleichgewicht und stetiges Wirtschaftswachstum", ""),
+            ("1a-1", 4.0, 4.0, "", "Preisniveaustabilität, hoher Beschäftigungsstand, außenwirtschaftliches Gleichgewicht und stetiges Wirtschaftswachstum", ""),
             (
                 "1a-2",
                 2.0,
@@ -2943,6 +3049,87 @@ mod vorschau {
                 )
                 .unwrap();
         }
+        // Je BE die Stelle, die sie bringt
+        let treffer: &[(&str, &[&str])] = &[
+            (
+                "1a-1",
+                &[
+                    "Preisniveaustabilität",
+                    "hoher Beschäftigungsstand",
+                    "außenwirtschaftliches Gleichgewicht",
+                    "stetiges Wirtschaftswachstum",
+                ],
+            ),
+            (
+                "1a-2",
+                &[
+                    "das Ziel ist also fast erreicht",
+                    "Das Wachstum war mit 0,2 % sehr schwach",
+                ],
+            ),
+            ("1b-1", &["weil Benzin billiger wird"]),
+            (
+                "1b-4",
+                &[
+                    "Höhere Steuern auf Energie machen alles teurer",
+                    "schlecht für die Preisniveaustabilität",
+                    "aber gut für die Umwelt (Zielkonflikt)",
+                ],
+            ),
+            (
+                "2-2",
+                &["weil die Arbeitslosen oft nicht die passende Ausbildung haben"],
+            ),
+            ("2-3", &["Es fehlen also 1.250.000 Fachkräfte"]),
+            (
+                "3-1",
+                &[
+                    "viele Berufe fallen weg und neue entstehen",
+                    "Das ist ein Strukturwandel, weil sich die Branchen verschieben",
+                ],
+            ),
+            ("3-2", &["Viele Betriebe setzen schon KI ein (M3)"]),
+            ("6-1", &["der Staat helfen muss"]),
+            (
+                "6-2",
+                &[
+                    "dass Unternehmen schneller sind als der Staat",
+                    "besser wissen, was sie brauchen",
+                    "kostet staatliche Förderung viel Geld",
+                    "Für die Aussage spricht",
+                ],
+            ),
+            (
+                "6-3",
+                &[
+                    "wenige große Konzerne den KI-Markt beherrschen",
+                    "Ohne den Staat gibt es keinen Wettbewerb",
+                    "verlieren viele Menschen ihre Arbeit",
+                ],
+            ),
+            (
+                "6-4",
+                &[
+                    "weil sonst die Marktmacht zu groß wird",
+                    "und brauchen Hilfe",
+                ],
+            ),
+            (
+                "6-5",
+                &[
+                    "der Staat sollte den KI-Wandel nicht allein dem Markt überlassen",
+                    "Er sollte aber nur Regeln setzen",
+                ],
+            ),
+        ];
+        for (eid, t) in treffer {
+            p.conn()
+                .execute(
+                    "UPDATE bewertungen SET treffer = ?1 WHERE klausur_id = 'h' AND element_id = ?2",
+                    rusqlite::params![serde_json::to_string(t).unwrap(), eid],
+                )
+                .unwrap();
+        }
         let texte_h = [
             ("1a", "Die vier Ziele sind Preisniveaustabilität, hoher Beschäftigungsstand, außenwirtschaftliches Gleichgewicht und stetiges Wirtschaftswachstum.\n\nDie Preise sind 2025 um 2,2 % gestiegen, das Ziel ist also fast erreicht. Die Arbeitslosenquote liegt bei 6,3 %, das ist kein hoher Beschäftigungsstand. Exportüberschuss ist gut für Deutschland, deshalb ist das außenwirtschaftliche Gleichgewicht erreicht. Das Wachstum war mit 0,2 % sehr schwach."),
             ("1b", "Fall A: Der Tankrabatt hilft gegen die Inflation, weil Benzin billiger wird. Betroffen sind Preisniveaustabilität und Umweltschutz, Zielkonflikt.\n\nFall B: Das außenwirtschaftliche Gleichgewicht wird besser.\n\nFall C: Höhere Steuern auf Energie machen alles teurer, das ist schlecht für die Preisniveaustabilität, aber gut für die Umwelt (Zielkonflikt)."),
@@ -3039,11 +3226,14 @@ mod vorschau {
                     .iter()
                     .map(|x| x.as_f64().unwrap())
                     .collect();
-                let beleg = bew
-                    .iter()
-                    .find(|x| x.element_id == eid)
-                    .map(|x| zitat(&x.beleg))
-                    .unwrap();
+                let beleg = match b["zitat"].as_str() {
+                    Some(z) => z.to_string(),
+                    None => bew
+                        .iter()
+                        .find(|x| x.element_id == eid)
+                        .map(|x| zitat(&x.beleg))
+                        .unwrap(),
+                };
                 p.verortung_speichern(
                     "h",
                     &crate::ki::verorten::Verortung {
@@ -3054,6 +3244,12 @@ mod vorschau {
                         x0: r[1],
                         y1: r[2],
                         x1: r[3],
+                        ey: b["ende"]
+                            .as_array()
+                            .map_or(-1.0, |a| a[0].as_f64().unwrap()),
+                        ex: b["ende"]
+                            .as_array()
+                            .map_or(-1.0, |a| a[1].as_f64().unwrap()),
                     },
                 )
                 .unwrap();

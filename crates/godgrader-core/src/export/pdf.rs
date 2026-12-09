@@ -650,12 +650,18 @@ pub struct ScanMarke {
     pub x0: f64,
     pub y1: f64,
     pub x1: f64,
+    /// Punkt hinter dem letzten Wort; negativ = unbekannt (dann Rahmenende).
+    pub ey: f64,
+    pub ex: f64,
     /// Volle BE: grüner Haken, sonst rote Unterstreichung und rotes Kreuz.
     pub voll: bool,
-    /// Grüne Haken, einer je erreichter BE.
+    /// Grüne Haken, die an dieser Stelle stehen (einer je BE, die sie bringt).
     pub haken: String,
-    /// Text hinter den Haken, z. B. „2 BE“ oder „✗ 1 von 2 BE“.
+    /// Randnotiz, z. B. „2 BE“ oder „✗ 1 von 2 BE“; leer = keine Randnotiz
+    /// (nur ein Haken an einer Treffer-Stelle).
     pub zeichen: String,
+    /// Alle Haken des Elements für die Randnotiz.
+    pub rand_haken: String,
     /// Aufgabennummer für die Randnotiz.
     pub aufgabe: String,
     /// Kurze Begründung (rot), leer bei vollen BE.
@@ -791,7 +797,8 @@ pub fn scan_mit_haken(kopf: &[Run], seiten: &[ScanSeite], rest: &[Vec<Run>]) -> 
                     ..Run::f(m.haken.clone()).pt(groesse)
                 });
             }
-            if !m.voll {
+            let unterstreichen = !m.voll && !m.zeichen.is_empty();
+            if unterstreichen {
                 gruppe.push(Run {
                     farbe: Some(ROT.into()),
                     ..Run::f("✗").pt(groesse)
@@ -799,16 +806,20 @@ pub fn scan_mit_haken(kopf: &[Run], seiten: &[ScanSeite], rest: &[Vec<Run>]) -> 
             }
             let gw: f64 = gruppe.iter().map(breite_twips).sum();
             let rechts_max = spalte_x - 150.0 - gw;
-            if m.voll {
-                // hinter das Ende der (letzten) Zeile der Stelle
-                // passt die Reihe nicht mehr in die Zeile: darüber, zwischen die Zeilen
-                let oben = if x1 + 30.0 <= rechts_max {
-                    y1 - 330.0
-                } else {
-                    y1 - 330.0 - 280.0
-                };
-                let x = (x1 + 30.0).min(rechts_max).max(bx);
-                s.zeile(&gruppe, x, oben.max(0.0) as u32, hp)?;
+            // Ende der Stelle: Punkt hinter dem letzten Wort, sonst Rahmenecke
+            let (ende_x, ende_y) = if m.ex >= 0.0 && m.ey >= 0.0 {
+                (
+                    bx + m.ex.clamp(0.0, 1.0) * bw,
+                    by + m.ey.clamp(0.0, 1.0) * bh,
+                )
+            } else {
+                (x1, y1 - 150.0)
+            };
+            if !unterstreichen {
+                // wie ein Lehrer: leicht erhöht über das Ende der Stelle
+                let x = (ende_x - 20.0).min(rechts_max).max(bx);
+                let oben = (ende_y - 290.0).max(0.0);
+                s.zeile(&gruppe, x, oben as u32, hp)?;
             } else {
                 if (m.y1 - m.y0) > 0.04 {
                     // Mehrere Zeilen: senkrechter Strich links neben der Stelle
@@ -817,16 +828,19 @@ pub fn scan_mit_haken(kopf: &[Run], seiten: &[ScanSeite], rest: &[Vec<Run>]) -> 
                 } else {
                     s.linie(x0, y1 + 20.0, x1, y1 + 20.0, f, 1.4)?;
                 }
-                let x = (x1 - 60.0).min(rechts_max).max(bx);
-                s.zeile(&gruppe, x, (y0 as u32).saturating_sub(200), hp)?;
+                let x = (ende_x - 60.0).min(rechts_max).max(bx);
+                s.zeile(&gruppe, x, (ende_y - 290.0).max(0.0) as u32, hp)?;
+            }
+            if m.zeichen.is_empty() {
+                continue;
             }
             // Randnotiz auf Höhe der Stelle, ohne Überlappung
             let ziel = (y0 as u32).max(frei_ab);
             let mut runs = vec![Run::f(format!("{} ", m.aufgabe)).pt(SCAN_PT)];
-            if !m.haken.is_empty() {
+            if !m.rand_haken.is_empty() {
                 runs.push(Run {
                     farbe: Some(GRUEN.into()),
-                    ..Run::f(format!("{} ", m.haken)).pt(SCAN_PT)
+                    ..Run::f(format!("{} ", m.rand_haken)).pt(SCAN_PT)
                 });
             }
             runs.push(Run {

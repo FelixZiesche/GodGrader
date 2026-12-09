@@ -87,6 +87,23 @@ fn push_wort(v: &mut Vec<Wort>, text: &str, s: usize, e: usize) {
 /// Reihenfolge. Mindestens 60 % der Wörter müssen passen, bei kurzen Zitaten
 /// alle (bis 2 Wörter) bzw. alle bis auf eines (bis 4 Wörter).
 pub fn stelle_finden(text: &str, beleg: &str) -> Option<(usize, usize)> {
+    let (a, e) = stelle_roh(text, beleg)?;
+    // Schließende Klammern und Anführungszeichen gehören noch zur Stelle
+    let rest = &text[e..];
+    let dazu: usize = rest
+        .chars()
+        .take_while(|c| {
+            matches!(
+                c,
+                ')' | ']' | '“' | '”' | '"' | '’' | '.' | ',' | ';' | ':' | '!' | '?'
+            )
+        })
+        .map(char::len_utf8)
+        .sum();
+    Some((a, e + dazu))
+}
+
+fn stelle_roh(text: &str, beleg: &str) -> Option<(usize, usize)> {
     let t = woerter(text);
     let b: Vec<String> = woerter(beleg).into_iter().map(|w| w.norm).collect();
     let n = b.len();
@@ -238,7 +255,9 @@ pub fn markierte_absaetze(text: &str, marken: &[Marke], pt: u32) -> Vec<Vec<supe
                 if !m.haken.is_empty() {
                     runs.push(farbig(Run::f(format!(" {}", m.haken)).pt(pt), GRUEN));
                 }
-                runs.push(farbig(Run::f(format!(" {}", m.zeichen)).pt(pt), f));
+                if !m.zeichen.is_empty() {
+                    runs.push(farbig(Run::f(format!(" {}", m.zeichen)).pt(pt), f));
+                }
                 if !m.grund.is_empty() {
                     runs.push(farbig(Run::t(format!(": {}", m.grund)).pt(pt), ROT));
                 }
@@ -271,6 +290,15 @@ mod tests {
         // Mit Auslassung
         let (a, e) = stelle_finden(t, "Die Inflation steigt … Angebot").unwrap();
         assert!(t[a..e].starts_with("Die Inflation"));
+    }
+
+    #[test]
+    fn klammer_gehoert_zur_stelle() {
+        let t = "Viele Betriebe nutzen KI (M3). Gut (Zielkonflikt).";
+        let (a, e) = stelle_finden(t, "Viele Betriebe nutzen KI (M3)").unwrap();
+        assert_eq!(&t[a..e], "Viele Betriebe nutzen KI (M3).");
+        let (a, e) = stelle_finden(t, "Gut (Zielkonflikt)").unwrap();
+        assert_eq!(&t[a..e], "Gut (Zielkonflikt).");
     }
 
     #[test]
