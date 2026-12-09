@@ -530,6 +530,8 @@ pub fn hat_zeichen(c: char) -> bool {
 
 /// Zeichenbreite in 1/1000 em.
 fn zeichen(c: char, fett: bool) -> u32 {
+    // ✗ wird in der PDF als × gesetzt (siehe pdf::zeichen_ersetzen)
+    let c = if matches!(c, '✗' | '✘') { '×' } else { c };
     match ZEICHEN.binary_search_by(|(z, _, _)| z.cmp(&c)) {
         Ok(i) => {
             let (_, r, b) = ZEICHEN[i];

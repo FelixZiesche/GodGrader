@@ -13,3 +13,4 @@ pub mod schema;
 pub mod speicher;
 pub mod strenge;
 pub mod uebersicht;
+pub mod verorten;

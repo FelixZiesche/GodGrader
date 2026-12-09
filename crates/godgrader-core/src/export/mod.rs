@@ -2,6 +2,7 @@
 
 pub mod ausgabe;
 pub mod docx;
+pub mod haken;
 pub mod pdf;
 pub mod pptx;
 pub mod praesentation;

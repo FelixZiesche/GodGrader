@@ -523,3 +523,204 @@ mod tests {
         );
     }
 }
+
+// ------------------------------------------------------------------
+// Korrektur auf dem Scan
+// ------------------------------------------------------------------
+
+/// Eine Markierung auf einem Seitenbild. Rahmen in Bildanteilen (0..1),
+/// oben links = (0, 0).
+#[derive(Debug, Clone)]
+pub struct ScanMarke {
+    pub y0: f64,
+    pub x0: f64,
+    pub y1: f64,
+    pub x1: f64,
+    /// Volle BE: grüner Haken, sonst rote Unterstreichung und rotes Kreuz.
+    pub voll: bool,
+    /// Randnotiz, z. B. „✓ 2 BE“ oder „✗ 1 von 2 BE“.
+    pub zeichen: String,
+    /// Kurze Begründung (rot), leer bei vollen BE.
+    pub grund: String,
+}
+
+/// Ein Seitenbild (JPEG) mit seinen Markierungen.
+#[derive(Debug, Clone)]
+pub struct ScanSeite {
+    pub jpeg: Vec<u8>,
+    pub breite_px: u32,
+    pub hoehe_px: u32,
+    pub marken: Vec<ScanMarke>,
+}
+
+/// Breite der Randspalte für Notizen (Twips, etwa 4,6 cm).
+const SCAN_SPALTE: u32 = 2600;
+const SCAN_RAND: u32 = 400;
+/// Schriftgröße der Randnotizen (pt).
+const SCAN_PT: u32 = 8;
+
+impl Satz<'_> {
+    fn linie(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, hex: &str, staerke: f32) -> Result<()> {
+        self.seite
+            .as_mut()
+            .expect("Seite")
+            .objects_mut()
+            .create_path_object_line(
+                PdfPoints::new(pt(x1)),
+                PdfPoints::new(pt(SEITE_H as f64 - y1)),
+                PdfPoints::new(pt(x2)),
+                PdfPoints::new(pt(SEITE_H as f64 - y2)),
+                farbe(hex),
+                PdfPoints::new(staerke),
+            )
+            .map_err(fehler)?;
+        Ok(())
+    }
+
+    /// Runs umbrochen ab (`x`, `y`) in der Breite `breite`; gibt die neue
+    /// Unterkante zurück.
+    fn block_bei(&mut self, runs: &[Run], x: f64, y: u32, breite: u32) -> Result<u32> {
+        let hp = groesste(runs);
+        let lh = zeilenhoehe(hp);
+        let mut y = y;
+        for z in umbrechen(runs, breite) {
+            self.zeile(&z, x, y, hp)?;
+            y += lh;
+        }
+        Ok(y)
+    }
+}
+
+/// Setzt die Seitenbilder einer Klausur als PDF, wie bei einer Korrektur mit
+/// Rotstift: an jeder gefundenen Stelle ein grüner Haken (volle BE) oder
+/// eine rote Unterstreichung mit rotem Kreuz (fehlende BE), am rechten Rand
+/// die BE und eine kurze rote Begründung. `kopf`: Zeile oben auf der ersten
+/// Seite. `rest`: Bewertungen ohne gefundene Stelle, auf einer Seite am Ende.
+pub fn scan_mit_haken(kopf: &[Run], seiten: &[ScanSeite], rest: &[Vec<Run>]) -> Result<Vec<u8>> {
+    use super::haken::{GRUEN, ROT};
+    let pdfium = crate::pdfium::pdfium()?;
+    let mut doc = pdfium.create_new_pdf().map_err(fehler)?;
+    let regular = doc
+        .fonts_mut()
+        .load_true_type_from_bytes(REGULAR, true)
+        .map_err(fehler)?;
+    let fett = doc
+        .fonts_mut()
+        .load_true_type_from_bytes(FETT, true)
+        .map_err(fehler)?;
+    let mut s = Satz {
+        doc,
+        seite: None,
+        y: RAND_O,
+        regular,
+        fett,
+    };
+    let spalte_x = (SEITE_B - SCAN_RAND - SCAN_SPALTE) as f64;
+    let bild_breite_max = SEITE_B - 2 * SCAN_RAND - SCAN_SPALTE - 150;
+    for (i, seite) in seiten.iter().enumerate() {
+        s.neue_seite()?;
+        let mut oben = SCAN_RAND;
+        if i == 0 && !kopf.is_empty() {
+            oben = s.block_bei(kopf, SCAN_RAND as f64, SCAN_RAND, SEITE_B - 2 * SCAN_RAND)? + 120;
+        }
+        let hoehe_max = SEITE_H - oben - SCAN_RAND;
+        let verh = seite.hoehe_px.max(1) as f64 / seite.breite_px.max(1) as f64;
+        let mut bw = bild_breite_max as f64;
+        let mut bh = bw * verh;
+        if bh > hoehe_max as f64 {
+            bh = hoehe_max as f64;
+            bw = bh / verh;
+        }
+        let bx = SCAN_RAND as f64;
+        let by = oben as f64;
+        {
+            let mut obj =
+                PdfPageImageObject::new_from_jpeg_reader(&s.doc, std::io::Cursor::new(&seite.jpeg))
+                    .map_err(fehler)?;
+            obj.scale(pt(bw), pt(bh)).map_err(fehler)?;
+            obj.translate(
+                PdfPoints::new(pt(bx)),
+                PdfPoints::new(pt(SEITE_H as f64 - (by + bh))),
+            )
+            .map_err(fehler)?;
+            s.seite
+                .as_mut()
+                .expect("Seite")
+                .objects_mut()
+                .add_image_object(obj)
+                .map_err(fehler)?;
+        }
+        // Dünne Linie zwischen Scan und Randspalte
+        s.linie(spalte_x - 80.0, by, spalte_x - 80.0, by + bh, "D9D9D9", 0.5)?;
+        let mut marken: Vec<&ScanMarke> = seite.marken.iter().collect();
+        marken.sort_by(|a, b| a.y0.total_cmp(&b.y0));
+        let mut frei_ab = by as u32;
+        for m in marken {
+            let x0 = bx + m.x0.clamp(0.0, 1.0) * bw;
+            let x1 = bx + m.x1.clamp(0.0, 1.0) * bw;
+            let y0 = by + m.y0.clamp(0.0, 1.0) * bh;
+            let y1 = by + m.y1.clamp(0.0, 1.0) * bh;
+            let f = if m.voll { GRUEN } else { ROT };
+            // Zeichen etwas über der Zeile, damit sie die Schrift nicht verdecken
+            let hp = 24; // 12 pt
+            let zeichen_oben = (y0 as u32).saturating_sub(200);
+            let zeichen_x = (x1 - 60.0).min(spalte_x - 380.0);
+            let zeichen = |z: &str| {
+                [Run {
+                    farbe: Some(f.into()),
+                    ..Run::f(z).pt(12)
+                }]
+            };
+            if m.voll {
+                // Haken hinter das Ende der (letzten) Zeile der Stelle
+                let x = (x1 + 30.0).min(spalte_x - 300.0);
+                s.zeile(&zeichen("✓"), x, (y1 as u32).saturating_sub(330), hp)?;
+            } else if (m.y1 - m.y0) > 0.04 {
+                // Mehrere Zeilen: senkrechter Strich links neben der Stelle
+                let x = (x0 - 70.0).max(bx + 20.0);
+                s.linie(x, y0, x, y1, f, 1.6)?;
+                s.zeile(
+                    &zeichen("✗"),
+                    (x - 120.0).max(bx),
+                    (y0 as u32).saturating_sub(60),
+                    hp,
+                )?;
+            } else {
+                s.linie(x0, y1 + 20.0, x1, y1 + 20.0, f, 1.4)?;
+                s.zeile(&zeichen("✗"), zeichen_x, zeichen_oben, hp)?;
+            }
+            // Randnotiz auf Höhe der Stelle, ohne Überlappung
+            let ziel = (y0 as u32).max(frei_ab);
+            let mut runs = vec![Run {
+                farbe: Some(f.into()),
+                ..Run::f(m.zeichen.clone()).pt(SCAN_PT)
+            }];
+            if !m.grund.is_empty() {
+                runs.push(Run {
+                    farbe: Some(ROT.into()),
+                    ..Run::t(format!(": {}", m.grund)).pt(SCAN_PT)
+                });
+            }
+            frei_ab = s.block_bei(&runs, spalte_x, ziel, SCAN_SPALTE)? + 80;
+        }
+    }
+    if !rest.is_empty() {
+        s.neue_seite()?;
+        let mut y = SCAN_RAND + 200;
+        let ueberschrift =
+            [Run::f("Weitere Bewertungen (Stelle auf dem Scan nicht gefunden)").pt(11)];
+        y = s.block_bei(&ueberschrift, RAND_L as f64, y, SEITE_B - 2 * RAND_L)? + 120;
+        for runs in rest {
+            if y + 400 > UNTEN {
+                s.neue_seite()?;
+                y = RAND_O;
+            }
+            y = s.block_bei(runs, RAND_L as f64, y, SEITE_B - 2 * RAND_L)? + 80;
+        }
+    }
+    if s.seite.is_none() {
+        s.neue_seite()?;
+    }
+    s.seite_abschliessen()?;
+    s.doc.save_to_bytes().map_err(fehler)
+}

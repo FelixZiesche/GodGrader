@@ -21,7 +21,7 @@
 
   const merkKey = $derived(`godgrader.exportordner.${projekt?.id ?? ''}`)
   let ordner = $state('')
-  let optionen = $state<ExportOptionen>({ notenliste: true, korrekturboegen: true, sammeldatei: true, feedback: false, statistik: true, klarnamen: true, loesungen: true, praesentation: true, pdf_je_schueler: false, pdf_sammel: false, pdf_sammel_zwei: false })
+  let optionen = $state<ExportOptionen>({ notenliste: true, korrekturboegen: true, sammeldatei: true, feedback: false, statistik: true, klarnamen: true, loesungen: true, praesentation: true, pdf_je_schueler: false, pdf_sammel: false, pdf_sammel_zwei: false, pdf_scan: false })
   let exportiert = $state(false)
   let bericht = $state<ExportBericht | null>(null)
   /** Klausuren, die einem Schüler aus der Klassenliste zugeordnet sind. */
@@ -107,7 +107,7 @@
     }
   }
 
-  const irgendwas = $derived(optionen.notenliste || optionen.korrekturboegen || optionen.sammeldatei || optionen.feedback || optionen.statistik)
+  const irgendwas = $derived(optionen.notenliste || optionen.korrekturboegen || optionen.sammeldatei || optionen.feedback || optionen.statistik || optionen.praesentation || optionen.pdf_je_schueler || optionen.pdf_sammel || optionen.pdf_sammel_zwei || optionen.pdf_scan)
 
   async function exportieren() {
     if (!projekt || !ordner) return
@@ -159,9 +159,10 @@
       <label class="einger" title="Bei jeder Teilaufgabe mit fehlenden Punkten steht im Korrekturbogen, was der Erwartungshorizont vorsieht. Ausschalten, wenn noch jemand nachschreibt.">
         <input type="checkbox" bind:checked={optionen.loesungen} disabled={!optionen.korrekturboegen && !optionen.sammeldatei} /> Im Korrekturbogen zeigen, was erwartet war (bei fehlenden Punkten)
       </label>
-      <label title="Je Schüler eine PDF-Datei (meist 4–5 Seiten): Ergebnis, Gesamtrückmeldung und zu jeder Aufgabe mit fehlenden BE der eigene Text mit je einem Kasten pro Fehler (Ihre Antwort, was fehlt, wie es richtig wäre). Zum digitalen Verteilen oder Drucken, Ordner „Auswertungen_PDF“."><input type="checkbox" bind:checked={optionen.pdf_je_schueler} /> Ausführliche Auswertung je Schüler (PDF, mit eigenem Text)</label>
+      <label title="Je Schüler eine PDF-Datei (meist 3–5 Seiten): Ergebnis, Gesamtrückmeldung und zu jeder Aufgabe mit fehlenden BE der eigene Text, markiert wie mit Rotstift: grüner Haken mit BE hinter richtigen Stellen, rote Stelle mit rotem Kreuz, BE und kurzer Begründung bei Fehlern. Darunter, wie es richtig wäre. Zum digitalen Verteilen oder Drucken, Ordner „Auswertungen_PDF“."><input type="checkbox" bind:checked={optionen.pdf_je_schueler} /> Ausführliche Auswertung je Schüler (PDF, mit eigenem Text)</label>
       <label class="einger" title="Alle ausführlichen Auswertungen in einer PDF. GodGrader setzt je 2 Seiten verkleinert nebeneinander auf ein A4-Querblatt und füllt jeden Schüler mit Leerseiten auf, sodass jeder auf einem neuen Blatt beginnt. Drucken: beidseitig, an der kurzen Kante wenden, sonst nichts einstellen."><input type="checkbox" bind:checked={optionen.pdf_sammel_zwei} /> Alle Auswertungen zum Drucken, 2 Seiten pro Blatt fertig gesetzt (PDF)</label>
       <label class="einger" title="Alle ausführlichen Auswertungen in einer PDF mit normalen A4-Seiten. Jeder Schüler wird mit Leerseiten auf 4, 8, 12 … Seiten aufgefüllt. Drucken: beidseitig und am Drucker „2 Seiten pro Blatt“ einstellen, dann beginnt jeder Schüler auf einem neuen Blatt."><input type="checkbox" bind:checked={optionen.pdf_sammel} /> Alle Auswertungen zum Drucken, normale Seiten für „2 pro Blatt“ am Drucker (PDF)</label>
+      <label title="Je Schüler eine PDF mit den eingescannten Seiten: grüner Haken mit BE an richtigen Stellen, rote Unterstreichung und rotes Kreuz an Fehlern, am Rand BE und kurze rote Begründung. Vorher sucht das Lese-Modell (Slot „Abschreiben“) die Stellen auf den Scans, das kostet etwa so viel wie ein Abschreiben. Gefundene Stellen werden gespeichert und nicht noch einmal gesucht. Was nicht gefunden wird, steht auf der letzten Seite. Ordner „Korrektur_auf_Scan“."><input type="checkbox" bind:checked={optionen.pdf_scan} /> Korrektur auf dem Scan: Haken und Kreuze auf den eingescannten Seiten (PDF, KI sucht die Stellen)</label>
       <label><input type="checkbox" bind:checked={optionen.feedback} /> Rückmeldung je Klausur (Word)</label>
       <label><input type="checkbox" bind:checked={optionen.statistik} /> Statistik (Word)</label>
       <label title="Notenschnitt, Notenverteilung, Lösungsquote je Aufgabe mit Anforderungsbereich. Ohne Namen, zum Zeigen vor der Klasse."><input type="checkbox" bind:checked={optionen.praesentation} /> Auswertung für die Klasse (PowerPoint, ohne Namen)</label>
@@ -181,7 +182,7 @@
 
     <div class="zeile">
       <button class="primaer" onclick={exportieren} disabled={!ordner || !irgendwas || !freigegeben.length || exportiert}>
-        {exportiert ? 'Exportiert …' : 'Exportieren'}
+        {exportiert ? (optionen.pdf_scan ? 'Stellen auf den Scans werden gesucht …' : 'Exportiert …') : 'Exportieren'}
       </button>
       <span class="hinweis">Exportiert werden nur freigegebene Klausuren. Vorhandene Dateien gleichen Namens werden ersetzt.</span>
     </div>
@@ -197,6 +198,7 @@
         </ul>
         {#if bericht.fehlend.length}<p class="hinweis">Nicht enthalten, weil nicht freigegeben: {bericht.fehlend.join(', ')}.</p>{/if}
         {#if bericht.ohne_feedback.length}<p class="hinweis">Ohne Rückmeldung: {bericht.ohne_feedback.join(', ')}.</p>{/if}
+        {#each bericht.hinweise ?? [] as h (h)}<p class="hinweis">{h}</p>{/each}
       </div>
     {/if}
   </section>
