@@ -3,6 +3,7 @@
 use godgrader_core::export::ausgabe::{self, ExportBericht, ExportOptionen};
 use godgrader_core::export::statistik::{self, KlausurZeile, Statistik};
 use godgrader_core::ki::feedback::{self, FeedbackErgebnis, FeedbackZeile};
+use godgrader_core::ki::verorten;
 use godgrader_core::projekt::Projekt;
 use godgrader_core::scans::KlausurStatus;
 use godgrader_core::{Error, Result};
@@ -90,13 +91,47 @@ pub async fn exportieren(
     ordner: String,
     optionen: ExportOptionen,
 ) -> Result<ExportBericht> {
+    // Korrektur auf dem Scan: erst die Stellen suchen lassen (nur, was noch fehlt)
+    let mut hinweise = Vec::new();
+    if optionen.pdf_scan {
+        let p = Projekt::open(&state.paths, &project_id)?;
+        let ids: Vec<String> = p
+            .klausuren()?
+            .into_iter()
+            .filter(|k| k.status == KlausurStatus::Freigegeben)
+            .filter(|k| p.offene_verortungen(&k.id).is_ok_and(|o| !o.is_empty()))
+            .map(|k| k.id)
+            .collect();
+        if !ids.is_empty() {
+            let konfig = crate::ki::konfig(&state)?;
+            let client = state.client(true)?;
+            match verorten::verorten(p, client, konfig, ids).await {
+                Ok(e) => {
+                    if e.gesucht > 0 {
+                        hinweise.push(format!(
+                            "Stellen auf den Scans: {} von {} gefunden (Kosten {:.2} $).",
+                            e.gefunden, e.gesucht, e.kosten
+                        ));
+                    }
+                    if e.budget_erreicht {
+                        hinweise.push("Das Kostenlimit des Projekts ist erreicht: Nicht alle Stellen wurden gesucht.".into());
+                    }
+                    hinweise.extend(e.fehler);
+                }
+                Err(e) => hinweise.push(format!("Stellen auf den Scans nicht gesucht: {e}")),
+            }
+        }
+    }
     let paths = state.paths.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let mut bericht = tauri::async_runtime::spawn_blocking(move || {
         let p = Projekt::open(&paths, &project_id)?;
         ausgabe::exportieren(&p, std::path::Path::new(&ordner), &optionen)
     })
     .await
-    .map_err(|e| Error::Ungueltig(e.to_string()))?
+    .map_err(|e| Error::Ungueltig(e.to_string()))??;
+    hinweise.append(&mut bericht.hinweise);
+    bericht.hinweise = hinweise;
+    Ok(bericht)
 }
 
 #[derive(Serialize)]

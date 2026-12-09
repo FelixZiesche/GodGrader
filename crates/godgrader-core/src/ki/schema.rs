@@ -38,12 +38,13 @@ pub fn bewertung_schema(aufgabe: &str, element_ids: &[String]) -> Value {
     let eintrag = json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["max_be", "vorschlag_be", "begruendung", "beleg", "sicherheit", "haengt_an_unsicherer_stelle", "randbemerkung"],
+        "required": ["max_be", "vorschlag_be", "begruendung", "beleg", "treffer", "sicherheit", "haengt_an_unsicherer_stelle", "randbemerkung"],
         "properties": {
             "max_be": { "type": "number" },
             "vorschlag_be": { "type": "number" },
             "begruendung": { "type": "string" },
             "beleg": { "type": "string" },
+            "treffer": { "type": "array", "items": { "type": "string" } },
             "sicherheit": { "type": "string", "enum": ["hoch", "mittel", "niedrig"] },
             "haengt_an_unsicherer_stelle": { "type": "boolean" },
             "randbemerkung": { "type": "string" }
@@ -277,6 +278,10 @@ pub struct ElementBewertung {
     pub begruendung: String,
     #[serde(default)]
     pub beleg: String,
+    /// Je erreichter BE das wörtliche Zitat der Stelle, die sie bringt
+    /// (für die Haken an der richtigen Stelle).
+    #[serde(default)]
+    pub treffer: Vec<String>,
     #[serde(default)]
     pub sicherheit: Sicherheit,
     #[serde(default)]
@@ -398,6 +403,9 @@ pub fn bewertung_lesen(
         if b.haengt_an_unsicherer_stelle {
             b.sicherheit = Sicherheit::Niedrig;
         }
+        // Höchstens ein Treffer je erreichter (angefangener) BE
+        b.treffer.retain(|t| !t.trim().is_empty());
+        b.treffer.truncate(b.vorschlag_be.ceil().max(0.0) as usize);
         elemente.push(b);
     }
     if elemente.is_empty() {

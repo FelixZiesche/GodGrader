@@ -161,6 +161,9 @@ pub struct BewertungZeile {
     pub ki_be: Option<f64>,
     pub begruendung: String,
     pub beleg: String,
+    /// Je erreichter BE das Zitat der Stelle (aus der KI-Bewertung).
+    #[serde(default)]
+    pub treffer: Vec<String>,
     pub sicherheit: String,
     pub unsicher: bool,
     pub zweit_be: Option<f64>,
@@ -449,11 +452,11 @@ impl Projekt {
                 .map_err(db)?;
             } else {
                 tx.execute(
-                    "INSERT INTO bewertungen (klausur_id, element_id, aufgabe, max_be, ki_be, begruendung, beleg, sicherheit, unsicher, reihenfolge, kommentar, ki_kommentar)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)
+                    "INSERT INTO bewertungen (klausur_id, element_id, aufgabe, max_be, ki_be, begruendung, beleg, sicherheit, unsicher, reihenfolge, kommentar, ki_kommentar, treffer)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12)
                      ON CONFLICT(klausur_id, element_id) DO UPDATE SET
                        aufgabe = excluded.aufgabe, max_be = excluded.max_be, ki_be = excluded.ki_be,
-                       begruendung = excluded.begruendung, beleg = excluded.beleg,
+                       begruendung = excluded.begruendung, beleg = excluded.beleg, treffer = excluded.treffer,
                        sicherheit = excluded.sicherheit, unsicher = excluded.unsicher,
                        reihenfolge = excluded.reihenfolge, final_be = NULL, bestaetigt = 0,
                        kommentar = CASE WHEN bewertungen.kommentar = '' OR bewertungen.kommentar = bewertungen.ki_kommentar
@@ -470,7 +473,8 @@ impl Projekt {
                         e.sicherheit.as_str(),
                         e.haengt_an_unsicherer_stelle,
                         i as i64,
-                        e.randbemerkung.trim()
+                        e.randbemerkung.trim(),
+                        serde_json::to_string(&e.treffer).unwrap_or_else(|_| "[]".into())
                     ],
                 )
                 .map_err(db)?;
@@ -485,7 +489,7 @@ impl Projekt {
             .conn()
             .prepare(
                 "SELECT element_id, aufgabe, max_be, ki_be, begruendung, beleg, sicherheit, unsicher,
-                        zweit_be, zweit_begruendung, final_be, bestaetigt, kommentar
+                        zweit_be, zweit_begruendung, final_be, bestaetigt, kommentar, treffer
                  FROM bewertungen WHERE klausur_id = ?1 ORDER BY aufgabe, reihenfolge",
             )
             .map_err(db)?;
@@ -505,6 +509,7 @@ impl Projekt {
                     final_be: r.get(10)?,
                     bestaetigt: r.get(11)?,
                     kommentar: r.get(12)?,
+                    treffer: serde_json::from_str(&r.get::<_, String>(13)?).unwrap_or_default(),
                 })
             })
             .map_err(db)?

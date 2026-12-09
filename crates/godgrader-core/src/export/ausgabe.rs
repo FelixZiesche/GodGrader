@@ -36,6 +36,9 @@ pub struct ExportOptionen {
     pub pdf_sammel: bool,
     /// Wie `pdf_sammel`, aber GodGrader setzt selbst 2 Seiten pro A4-Querblatt.
     pub pdf_sammel_zwei: bool,
+    /// Korrektur auf dem Scan: Haken und Kreuze direkt auf den eingescannten
+    /// Seiten (PDF je Schüler). Die Stellen sucht vorher das Lese-Modell.
+    pub pdf_scan: bool,
 }
 
 impl Default for ExportOptionen {
@@ -52,6 +55,7 @@ impl Default for ExportOptionen {
             pdf_je_schueler: false,
             pdf_sammel: false,
             pdf_sammel_zwei: false,
+            pdf_scan: false,
         }
     }
 }
@@ -64,6 +68,9 @@ pub struct ExportBericht {
     pub fehlend: Vec<String>,
     /// Freigegeben, aber ohne Feedback.
     pub ohne_feedback: Vec<String>,
+    /// Weitere Hinweise (z. B. Stellen, die auf dem Scan nicht gefunden wurden).
+    #[serde(default)]
+    pub hinweise: Vec<String>,
 }
 
 /// Dateinamentauglich für Windows: verbotene Zeichen und Leerzeichen → `_`.
@@ -1185,31 +1192,40 @@ fn aufgaben_schueler(
     abschriften: &[AbschriftZeile],
 ) {
     use super::docx::{Ausrichtung, Block};
+    use super::haken::{self, Marke, GRUEN, ROT};
+    let farbig = |r: Run, f: &str| Run {
+        farbe: Some(f.to_string()),
+        ..r
+    };
     d.ueberschrift("Ihre Aufgaben im Einzelnen");
-    d.absatz(&[Run::k(
-        "Zu jeder Aufgabe sehen Sie Ihren Text. Darunter steht, was gelungen ist (✓) und wo BE fehlen (✗): was Sie geschrieben haben, was fehlt oder falsch ist und, wo es kurz geht, wie es richtig wäre.",
-    )
-    .pt(PDF_KLEIN)
-    .grau()]);
+    d.absatz(&[
+        Run::k("Ihre Antworten sind wie bei einer Korrektur mit Rotstift markiert: ").pt(PDF_KLEIN).grau(),
+        farbig(Run::f("✓").pt(PDF_KLEIN), GRUEN),
+        Run::k(" mit BE steht hinter richtigen Stellen, ").pt(PDF_KLEIN).grau(),
+        farbig(Run::f("✗").pt(PDF_KLEIN), ROT),
+        Run::k(" und ").pt(PDF_KLEIN).grau(),
+        farbig(Run::k("rote Schrift").pt(PDF_KLEIN), ROT),
+        Run::k(" zeigen, wo BE fehlen, mit kurzer Begründung. Darunter steht, wo es kurz geht, wie es richtig wäre.").pt(PDF_KLEIN).grau(),
+    ]);
     for a in &ewh.aufgaben {
-        let mut gelungen: Vec<String> = Vec::new();
-        let mut folgefehler = false;
-        let mut kaesten: Vec<Tabelle> = Vec::new();
         let mut erreicht = 0.0;
+        let mut alle_voll = true;
+        let mut folgefehler = false;
+        // (Element, Bewertung, finale BE, voller Titel, voll?)
+        let mut infos = Vec::new();
         for e in &a.elemente {
             let b = bew.iter().find(|b| b.element_id == e.id);
             let f = b.and_then(|b| b.final_be).unwrap_or(0.0);
             erreicht += f;
-            let titel = voller_titel(e);
-            if f + 1e-9 >= e.max_be {
+            let voll = f + 1e-9 >= e.max_be;
+            alle_voll &= voll;
+            if voll {
                 folgefehler |= b.is_some_and(ist_folgefehler);
-                gelungen.push(titel);
-                continue;
             }
-            kaesten.push(fehler_kasten(e, b, f, &titel));
+            infos.push((e, b, f, voller_titel(e), voll));
         }
         let erreicht = erreicht.min(a.max_be);
-        if kaesten.is_empty() {
+        if alle_voll {
             // Volle BE: eine Zeile, ohne Text und Aufgabenstellung
             let mut runs = vec![
                 Run::f(format!(
@@ -1218,7 +1234,7 @@ fn aufgaben_schueler(
                     be_text(erreicht),
                     be_text(a.max_be)
                 )),
-                Run::t("   ✓ alles richtig").pt(PDF_KLEIN),
+                farbig(Run::f("   ✓ alles richtig").pt(PDF_KLEIN), GRUEN),
             ];
             if folgefehler {
                 runs.push(
@@ -1257,6 +1273,62 @@ fn aufgaben_schueler(
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
+        // Haken und Kreuze an den zitierten Stellen
+        let mut marken: Vec<Marke> = Vec::new();
+        // je Element: Stelle im Text gefunden? Begründung gekürzt?
+        let mut gefunden = vec![false; infos.len()];
+        let mut gekuerzt = vec![false; infos.len()];
+        for (i, (e, b, f, _, _)) in infos.iter().enumerate() {
+            let beleg = ohne_streichungen(&b.map(|b| zitat(&b.beleg)).unwrap_or_default());
+            let (voll, haken, zeichen, grund, kurz) = haken_zu(e, *b, *f);
+            gekuerzt[i] = kurz;
+            // Je BE ein Haken an der Stelle, die sie gebracht hat
+            let symbole: Vec<char> = haken.chars().collect();
+            let mut gesetzt = 0;
+            let mut letzte: Option<usize> = None;
+            for t in b.map(|b| b.treffer.as_slice()).unwrap_or(&[]) {
+                if gesetzt >= symbole.len() {
+                    break;
+                }
+                let t = ohne_streichungen(&zitat(t));
+                if let Some((start, ende)) = haken::stelle_finden(&text, &t) {
+                    marken.push(Marke {
+                        start,
+                        ende,
+                        voll: true,
+                        haken: symbole[gesetzt].to_string(),
+                        zeichen: String::new(),
+                        grund: String::new(),
+                    });
+                    letzte = Some(marken.len() - 1);
+                    gesetzt += 1;
+                }
+            }
+            let rest: String = symbole[gesetzt..].iter().collect();
+            match haken::stelle_finden(&text, &beleg) {
+                // Fehler (oder noch nicht verteilte Haken) an der zitierten Stelle
+                Some((start, ende)) if !voll || gesetzt == 0 || !rest.is_empty() => {
+                    gefunden[i] = true;
+                    marken.push(Marke {
+                        start,
+                        ende,
+                        voll,
+                        haken: rest,
+                        zeichen,
+                        grund,
+                    });
+                }
+                // Volle BE, alle Haken verteilt: BE hinter den letzten Haken
+                _ if voll && gesetzt > 0 => {
+                    gefunden[i] = true;
+                    if let Some(m) = letzte.and_then(|l| marken.get_mut(l)) {
+                        m.haken.push_str(&rest);
+                        m.zeichen = zeichen;
+                    }
+                }
+                _ => {}
+            }
+        }
         d.bloecke.push(Block::Absatz {
             runs: vec![Run::f("Ihr Text").pt(PDF_KLEIN).grau()],
             ausrichtung: Ausrichtung::Links,
@@ -1270,13 +1342,11 @@ fn aufgaben_schueler(
             // Grau hinterlegt: grenzt den eigenen Text von der Bewertung ab.
             // Eine Zeile je Absatz, damit lange Texte zwischen den Absätzen
             // auf die nächste Seite umbrechen können.
-            let zeilen = text
-                .split("\n\n")
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .map(|t| {
+            let zeilen = haken::markierte_absaetze(&text, &marken, PDF_KLEIN)
+                .into_iter()
+                .map(|runs| {
                     vec![Zelle {
-                        runs: vec![Run::t(t).pt(PDF_KLEIN)],
+                        runs,
                         farbe: Some("F7F7F7".into()),
                         ..Default::default()
                     }]
@@ -1289,35 +1359,93 @@ fn aufgaben_schueler(
                 ..Default::default()
             });
         }
+        // Elemente ohne Stelle im Text: richtige in einer grünen Zeile,
+        // fehlende je eine rote Zeile mit Begründung.
+        let gelungen: Vec<&str> = infos
+            .iter()
+            .zip(&gefunden)
+            .filter(|((.., voll), g)| *voll && !**g)
+            .map(|((_, _, _, t, _), _)| t.as_str())
+            .collect();
+        let mut zeilen_unten: Vec<Vec<Run>> = Vec::new();
         if !gelungen.is_empty() {
-            let mut runs = vec![Run::f("✓ Gelungen: ").pt(PDF_KLEIN)];
-            runs.push(Run::t(gelungen.join(" · ")).pt(PDF_KLEIN));
+            let mut runs = vec![
+                farbig(Run::f("✓ Gelungen: ").pt(PDF_KLEIN), GRUEN),
+                Run::t(gelungen.join(" · ")).pt(PDF_KLEIN),
+            ];
             if folgefehler {
                 runs.push(
                     Run::k(" (Folgefehler: Sie haben mit Ihrem eigenen Ergebnis richtig weitergearbeitet, der Fehler wurde nur einmal abgezogen.)")
                         .pt(PDF_KLEIN),
                 );
             }
-            // Mit dem ersten Kasten zusammen auf einer Seite
+            zeilen_unten.push(runs);
+        }
+        for (i, (e, b, f, titel, voll)) in infos.iter().enumerate() {
+            if *voll || gefunden[i] {
+                continue;
+            }
+            let (_, _, zeichen, grund, _) = haken_zu(e, *b, *f);
+            let runs_kopf = farbig(
+                Run::f(format!("✗ {titel} · {}", &zeichen["✗ ".len()..])).pt(PDF_KLEIN),
+                ROT,
+            );
+            let mut runs = vec![runs_kopf];
+            let grund = if grund.is_empty() && *f == 0.0 {
+                "Dazu steht in Ihrer Antwort nichts.".to_string()
+            } else {
+                grund
+            };
+            if !grund.is_empty() {
+                runs.push(farbig(Run::t(format!(": {grund}")).pt(PDF_KLEIN), ROT));
+            }
+            zeilen_unten.push(runs);
+        }
+        let n = zeilen_unten.len();
+        for (j, runs) in zeilen_unten.into_iter().enumerate() {
             d.bloecke.push(Block::Absatz {
                 runs,
                 ausrichtung: Ausrichtung::Links,
-                vor: 80,
-                nach: Some(60),
+                vor: if j == 0 { 80 } else { 0 },
+                nach: Some(if j + 1 == n { 60 } else { 20 }),
                 mit_naechstem: true,
             });
         }
-        for t in &kaesten {
-            d.tabelle(t);
+        // Kästen nur, wo es mehr zu sagen gibt als am Text steht: die
+        // erwartete Lösung, eine gekürzte Begründung oder eine Antwort,
+        // die im Text nicht gefunden wurde.
+        for (i, (e, b, f, titel, voll)) in infos.iter().enumerate() {
+            if *voll {
+                continue;
+            }
+            let beleg_da = b.is_some_and(|b| !zitat(&b.beleg).is_empty());
+            let antwort_zeigen = !gefunden[i] && beleg_da;
+            if let Some(t) = fehler_kasten(e, *b, *f, titel, antwort_zeigen, gekuerzt[i]) {
+                d.tabelle(&t);
+            }
         }
     }
 }
 
-/// Kasten zu einem Element mit fehlenden BE: Kopfzeile, „Ihre Antwort“ neben
-/// „Was fehlt oder falsch ist“, darunter wenn kurz genug „So wäre es richtig“.
-fn fehler_kasten(e: &Element, b: Option<&BewertungZeile>, f: f64, titel: &str) -> Tabelle {
+/// Kasten zu einem Element mit fehlenden BE. Mit `antwort_zeigen`: „Ihre
+/// Antwort“ neben „Was fehlt oder falsch ist“, darunter wenn kurz genug „So
+/// wäre es richtig“. Ohne (die Stelle ist im Text schon rot markiert): nur
+/// die volle Begründung (wenn `hinweis_zeigen`) und die Lösung. `None`, wenn
+/// nichts zu zeigen bleibt.
+fn fehler_kasten(
+    e: &Element,
+    b: Option<&BewertungZeile>,
+    f: f64,
+    titel: &str,
+    antwort_zeigen: bool,
+    hinweis_zeigen: bool,
+) -> Option<Tabelle> {
+    use super::haken::ROT;
     let mut kopf = vec![
-        Run::f(format!("✗ {titel}")).pt(PDF_TEXT),
+        Run {
+            farbe: Some(ROT.into()),
+            ..Run::f(format!("✗ {titel}")).pt(PDF_TEXT)
+        },
         Run::t(format!("   {} von {} BE", be_text(f), be_text(e.max_be)))
             .pt(PDF_KLEIN)
             .grau(),
@@ -1325,29 +1453,14 @@ fn fehler_kasten(e: &Element, b: Option<&BewertungZeile>, f: f64, titel: &str) -
     if b.is_some_and(ist_folgefehler) {
         kopf.push(Run::k("   Folgefehler, nicht doppelt abgezogen").pt(PDF_KLEIN));
     }
-    let mut zeilen = vec![vec![Zelle {
-        runs: kopf,
-        farbe: Some("F2F2F2".into()),
-        spannen: 2,
-        ..Default::default()
-    }]];
-    let beleg = ohne_streichungen(&b.map(|b| zitat(&b.beleg)).unwrap_or_default());
-    let mut antwort = vec![
-        Run::f("Ihre Antwort").pt(PDF_KLEIN - 1).grau(),
-        Run::t("\n"),
-    ];
-    if beleg.is_empty() {
-        antwort.push(
-            Run::k(if f > 0.0 {
-                "Teilweise erfüllt."
-            } else {
-                "Dazu steht in Ihrer Antwort nichts."
-            })
-            .pt(PDF_KLEIN),
-        );
-    } else {
-        antwort.push(Run::k(format!("„{beleg}“")).pt(PDF_KLEIN));
-    }
+    let kopfzeile = |spannen: u32| {
+        vec![Zelle {
+            runs: kopf.clone(),
+            farbe: Some("F2F2F2".into()),
+            spannen,
+            ..Default::default()
+        }]
+    };
     let hinweis = b.map(anmerkung).unwrap_or_default();
     let loesung = loesung_kurz(e, titel);
     let richtig = |text: String| -> Vec<Run> {
@@ -1358,13 +1471,46 @@ fn fehler_kasten(e: &Element, b: Option<&BewertungZeile>, f: f64, titel: &str) -
         v.extend(md_runs(&text).into_iter().map(|r| r.pt(PDF_KLEIN)));
         v
     };
-    let rechts = if !hinweis.is_empty() {
+    let was_fehlt = |text: &str| -> Vec<Run> {
         let mut v = vec![
             Run::f("Was fehlt oder falsch ist").pt(PDF_KLEIN - 1).grau(),
             Run::t("\n"),
         ];
-        v.extend(md_runs(&hinweis).into_iter().map(|r| r.pt(PDF_KLEIN)));
+        v.extend(md_runs(text).into_iter().map(|r| r.pt(PDF_KLEIN)));
         v
+    };
+    if !antwort_zeigen {
+        let mut zeilen = vec![kopfzeile(1)];
+        if hinweis_zeigen && !hinweis.is_empty() {
+            zeilen.push(vec![Zelle {
+                runs: was_fehlt(&hinweis),
+                ..Default::default()
+            }]);
+        }
+        if let Some(l) = loesung {
+            zeilen.push(vec![Zelle {
+                runs: richtig(l),
+                ..Default::default()
+            }]);
+        }
+        if zeilen.len() == 1 {
+            return None;
+        }
+        return Some(Tabelle {
+            breiten: vec![BREITE],
+            zeilen,
+            ..Default::default()
+        });
+    }
+    let mut zeilen = vec![kopfzeile(2)];
+    let beleg = ohne_streichungen(&b.map(|b| zitat(&b.beleg)).unwrap_or_default());
+    let antwort = vec![
+        Run::f("Ihre Antwort").pt(PDF_KLEIN - 1).grau(),
+        Run::t("\n"),
+        Run::k(format!("„{beleg}“")).pt(PDF_KLEIN),
+    ];
+    let rechts = if !hinweis.is_empty() {
+        was_fehlt(&hinweis)
     } else {
         richtig(loesung.clone().unwrap_or_else(|| titel.to_string()))
     };
@@ -1385,11 +1531,215 @@ fn fehler_kasten(e: &Element, b: Option<&BewertungZeile>, f: f64, titel: &str) -
             ..Default::default()
         }]);
     }
-    Tabelle {
+    Some(Tabelle {
         breiten: vec![BREITE / 2, BREITE - BREITE / 2],
         zeilen,
         ..Default::default()
+    })
+}
+
+/// Zeichen und kurze Begründung zu einem Element, wie sie am Text bzw. am
+/// Scan stehen: (voll?, grüne Haken – einer je erreichter BE –, Text wie
+/// „2 BE“ bzw. „✗ 1 von 2 BE“, Begründung, gekürzt?).
+fn haken_zu(
+    e: &Element,
+    b: Option<&BewertungZeile>,
+    f: f64,
+) -> (bool, String, String, String, bool) {
+    let voll = f + 1e-9 >= e.max_be;
+    let haken = super::haken::haken_fuer(f.min(e.max_be));
+    if voll {
+        let ff = if b.is_some_and(ist_folgefehler) {
+            " (Folgefehler)"
+        } else {
+            ""
+        };
+        return (
+            voll,
+            haken,
+            format!("{} BE{ff}", be_text(e.max_be)),
+            String::new(),
+            false,
+        );
     }
+    let hinweis = b.map(anmerkung).unwrap_or_default();
+    let (grund, gekuerzt) = super::haken::kurz(&hinweis, 14);
+    (
+        voll,
+        haken,
+        format!("✗ {} von {} BE", be_text(f), be_text(e.max_be)),
+        grund,
+        gekuerzt,
+    )
+}
+
+/// Korrektur auf dem Scan: die eingescannten Seiten einer Klausur mit
+/// grünen Haken und roten Kreuzen samt BE und kurzer Begründung an den
+/// Stellen, die das Lese-Modell gefunden hat (siehe `ki::verorten`).
+/// Bewertungen ohne gefundene Stelle stehen auf einer Seite am Ende.
+/// Gibt die PDF und die Zahl der Elemente ohne Stelle zurück.
+pub fn scan_korrektur(
+    p: &Projekt,
+    ewh: &Erwartungshorizont,
+    kid: &str,
+    label: &str,
+) -> Result<(Vec<u8>, usize)> {
+    use super::haken::{GRUEN, ROT};
+    use super::pdf::{ScanMarke, ScanSeite};
+    let k = p.klausur(kid)?;
+    let bew = p.bewertungen(kid)?;
+    let vort = p.verortungen(kid)?;
+    let z = statistik::zeile(ewh, kid, &k.bezeichnung, &bew);
+    let mut seiten: Vec<ScanSeite> = Vec::new();
+    for s in &k.seiten {
+        let roh = std::fs::read(p.seitenbild(&s.id)?)?;
+        let g = image::load_from_memory(&roh)
+            .map_err(|e| Error::Ungueltig(format!("Seitenbild nicht lesbar: {e}")))?
+            .to_luma8();
+        // Für die PDF genügen 2000 px an der langen Kante
+        let (w, h) = g.dimensions();
+        let f = 2000.0 / w.max(h) as f64;
+        let g = if f < 1.0 {
+            image::imageops::resize(
+                &g,
+                ((w as f64 * f) as u32).max(1),
+                ((h as f64 * f) as u32).max(1),
+                image::imageops::FilterType::CatmullRom,
+            )
+        } else {
+            g
+        };
+        seiten.push(ScanSeite {
+            breite_px: g.width(),
+            hoehe_px: g.height(),
+            jpeg: crate::scans::jpeg_bytes(&g)?,
+            marken: Vec::new(),
+        });
+    }
+    let mut rest: Vec<Vec<Run>> = Vec::new();
+    let farbig = |r: Run, f: &str| Run {
+        farbe: Some(f.to_string()),
+        ..r
+    };
+    let mut ohne = 0;
+    for a in &ewh.aufgaben {
+        for e in &a.elemente {
+            let b = bew.iter().find(|b| b.element_id == e.id);
+            let f = b.and_then(|b| b.final_be).unwrap_or(0.0);
+            let (voll, haken, zeichen, grund, _) = haken_zu(e, b, f);
+            // Gespeicherte Stelle eines Zitats: (Seitenindex, Rahmen)
+            let finde = |z: &str| -> Option<(usize, [f64; 6])> {
+                let z = zitat(z);
+                if z.is_empty() {
+                    return None;
+                }
+                let v = vort
+                    .iter()
+                    .find(|v| v.element_id == e.id && v.beleg == z && v.seite_id.is_some())?;
+                let i = k
+                    .seiten
+                    .iter()
+                    .position(|s| Some(&s.id) == v.seite_id.as_ref())?;
+                Some((i, [v.y0, v.x0, v.y1, v.x1, v.ey, v.ex]))
+            };
+            let marke = |r: [f64; 6], voll: bool, haken: String| ScanMarke {
+                y0: r[0],
+                x0: r[1],
+                y1: r[2],
+                x1: r[3],
+                ey: r[4],
+                ex: r[5],
+                voll,
+                haken,
+                zeichen: String::new(),
+                rand_haken: String::new(),
+                aufgabe: a.nr.clone(),
+                grund: String::new(),
+            };
+            // Je BE ein Haken an der Stelle, die sie gebracht hat
+            let symbole: Vec<char> = haken.chars().collect();
+            let mut gesetzt = 0;
+            let mut letzte: Option<(usize, usize)> = None;
+            for t in b.map(|b| b.treffer.as_slice()).unwrap_or(&[]) {
+                if gesetzt >= symbole.len() {
+                    break;
+                }
+                if let Some((i, r)) = finde(t) {
+                    seiten[i]
+                        .marken
+                        .push(marke(r, true, symbole[gesetzt].to_string()));
+                    letzte = Some((i, seiten[i].marken.len() - 1));
+                    gesetzt += 1;
+                }
+            }
+            let rest_haken: String = symbole[gesetzt..].iter().collect();
+            match b.and_then(|b| finde(&b.beleg)) {
+                Some((i, r)) if !voll || gesetzt == 0 || !rest_haken.is_empty() => {
+                    let mut m = marke(r, voll, rest_haken);
+                    m.zeichen = zeichen;
+                    m.rand_haken = haken.clone();
+                    m.grund = grund;
+                    seiten[i].marken.push(m);
+                    continue;
+                }
+                _ if voll && gesetzt > 0 => {
+                    if let Some((i, j)) = letzte {
+                        let m = &mut seiten[i].marken[j];
+                        m.haken.push_str(&rest_haken);
+                        m.zeichen = zeichen;
+                        m.rand_haken = haken.clone();
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            ohne += 1;
+            let titel = voller_titel(e);
+            let mut runs = vec![farbig(
+                Run::f(format!("Aufgabe {} · {titel}: ", a.nr)).pt(9),
+                if voll { GRUEN } else { ROT },
+            )];
+            if !haken.is_empty() {
+                runs.push(farbig(Run::f(format!("{haken} ")).pt(9), GRUEN));
+            }
+            runs.push(farbig(
+                Run::f(zeichen).pt(9),
+                if voll { GRUEN } else { ROT },
+            ));
+            let grund = if !voll && grund.is_empty() && f == 0.0 {
+                "Dazu steht in Ihrer Antwort nichts.".to_string()
+            } else {
+                grund
+            };
+            if !grund.is_empty() {
+                runs.push(farbig(Run::t(format!(": {grund}")).pt(9), ROT));
+            }
+            rest.push(runs);
+        }
+    }
+    let ergebnis = match ewh.stufe {
+        Stufe::Oberstufe => z
+            .punkte
+            .map(|p| format!(" · {p} {}", if p == 1 { "Punkt" } else { "Punkte" }))
+            .unwrap_or_default(),
+        Stufe::Sek1 => z
+            .note
+            .as_ref()
+            .map(|n| format!(" · Note {n}"))
+            .unwrap_or_default(),
+    };
+    let kopf = vec![
+        Run::f(format!("{label}: {}", k.bezeichnung)).pt(10),
+        Run::t(format!(
+            "   {} von {} BE{ergebnis}",
+            be_text(z.summe),
+            be_text(ewh.gesamt_be())
+        ))
+        .pt(10),
+        farbig(Run::t("   ✓ richtig  ").pt(9), GRUEN),
+        farbig(Run::t("✗ BE fehlen, mit Begründung").pt(9), ROT),
+    ];
+    Ok((super::pdf::scan_mit_haken(&kopf, &seiten, &rest)?, ohne))
 }
 
 /// Feedback als eigene kurze Datei zum Beilegen.
@@ -1996,6 +2346,29 @@ pub fn exportieren(p: &Projekt, ordner: &Path, opt: &ExportOptionen) -> Result<E
             )?;
         }
     }
+    if opt.pdf_scan {
+        let unter = "Korrektur_auf_Scan";
+        std::fs::create_dir_all(ordner.join(unter))?;
+        let mut ohne_stelle = 0;
+        for k in &freigegeben {
+            let (bytes, ohne) = scan_korrektur(p, &ewh, &k.id, label)?;
+            ohne_stelle += ohne;
+            schreiben(
+                ordner,
+                &format!(
+                    "{unter}/Korrektur_{}_{projekt}.pdf",
+                    dateiname(&k.bezeichnung)
+                ),
+                &bytes,
+                &mut bericht,
+            )?;
+        }
+        if ohne_stelle > 0 {
+            bericht.hinweise.push(format!(
+                "Korrektur auf dem Scan: {ohne_stelle} Bewertungen ohne gefundene Stelle stehen jeweils auf der letzten Seite."
+            ));
+        }
+    }
     if opt.statistik {
         schreiben(
             ordner,
@@ -2169,9 +2542,30 @@ mod export_tests {
             "{t}"
         );
         // Aufgabe 1 mit Text (ohne Streichungen), Antwort, Hinweis und Kurzlösung
-        assert!(t.contains("Ihr Text") && t.contains("Die Ziele sind Wachstum."));
-        assert!(t.contains("✗ Indikator") && t.contains("„Wachstum“"));
-        assert!(t.contains("Nennen Sie die Quote."));
+        assert!(t.contains("Ihr Text"));
+        // Haken und Kreuze direkt im Text: Stelle rot, dahinter ✗ mit BE und Begründung
+        assert!(
+            t.contains("Die Ziele sind Wachstum. ✓ ✗ 1 von 2 BE: Nennen Sie die Quote."),
+            "{t}"
+        );
+        let rot = |s: &str| {
+            d.bloecke.iter().any(|b| match b {
+                super::super::docx::Block::Tabelle(t) => t.zeilen.iter().flatten().any(|z| {
+                    z.runs.iter().any(|r| {
+                        r.text == s && r.farbe.as_deref() == Some(super::super::haken::ROT)
+                    })
+                }),
+                _ => false,
+            })
+        };
+        assert!(rot("Wachstum.") && rot(" ✗ 1 von 2 BE"), "{t}");
+        // Ziele ohne Zitat: grüne Zeile unter dem Text
+        assert!(t.contains("✓ Gelungen: Ziele"), "{t}");
+        // Kasten nur noch mit der Lösung (die Stelle ist im Text markiert)
+        assert!(
+            t.contains("✗ Indikator") && !t.contains("„Wachstum“"),
+            "{t}"
+        );
         assert!(t.contains("So wäre es richtig") && t.contains("Arbeitslosenquote"));
         assert!(!t.contains("1 BE)") && !t.contains("Gleichwertig"), "{t}");
         // Aufgabe 2 mit vollen BE: eine Zeile, ohne Text
@@ -2179,6 +2573,34 @@ mod export_tests {
         assert_eq!(t.matches("Ihr Text").count(), 1);
         // Keine AFB in Schülertexten
         assert!(!t.contains("AFB"), "{t}");
+    }
+
+    #[test]
+    fn haken_an_den_treffern() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::super::testdaten::projekt(dir.path());
+        let e = p.ewh().unwrap().unwrap();
+        p.abschrift_aendern(
+            "k1",
+            "1",
+            "Ziele sind Wachstum und Stabilität. Die Quote fehlt.",
+        )
+        .unwrap();
+        // 1-1: 2 von 2 BE, je BE ein Treffer; 1-2: 1 von 2 BE
+        p.conn()
+            .execute_batch(
+                "UPDATE bewertungen SET treffer = '[\"Wachstum\", \"Stabilität\"]' WHERE klausur_id = 'k1' AND element_id = '1-1';
+                 UPDATE bewertungen SET beleg = 'Die Quote fehlt', treffer = '[\"Ziele sind\"]', kommentar = 'Nennen Sie die Quote.'
+                   WHERE klausur_id = 'k1' AND element_id = '1-2';",
+            )
+            .unwrap();
+        let d = auswertung_schueler(&p, &e, &p.meta().unwrap(), "k1", "Name").unwrap();
+        let t = doc_text(&d);
+        assert!(
+            t.contains("Ziele sind ✓ Wachstum ✓ und Stabilität. ✓ 2 BE Die Quote fehlt. ✗ 1 von 2 BE: Nennen Sie die Quote."),
+            "{t}"
+        );
+        assert!(!t.contains("Gelungen"), "{t}");
     }
 
     fn docx_text(pfad: &Path) -> String {
@@ -2234,6 +2656,7 @@ mod export_tests {
             ki_be: Some(1.0),
             begruendung: "Folgefehler: mit 42 richtig weitergerechnet.".into(),
             beleg: String::new(),
+            treffer: vec![],
             sicherheit: "hoch".into(),
             unsicher: false,
             zweit_be: None,
@@ -2471,8 +2894,8 @@ mod vorschau {
             "Soziale Marktwirtschaft im Wandel – Ziele, Marktversagen und Strukturwandel".into(),
         );
         e.aufgaben = vec![
-            auf("1a", 12.0, vec![
-                el("1a-1", "Ziele des Stabilitätsgesetzes", "Preisniveaustabilität, hoher Beschäftigungsstand, außenwirtschaftliches Gleichgewicht, stetiges Wachstum", 9.0, n),
+            auf("1a", 7.0, vec![
+                el("1a-1", "Ziele des Stabilitätsgesetzes", "Preisniveaustabilität, hoher Beschäftigungsstand, außenwirtschaftliches Gleichgewicht, stetiges Wachstum", 4.0, n),
                 el("1a-2", "Zielerreichung", "Umweltschutz: Ziel verfehlt, CO₂-Ausstoß über Zielpfad (M2). Außenwirtschaftliches Gleichgewicht heißt ausgeglichen, **nicht** möglichst hoher Exportüberschuss.", 3.0, n),
             ], false),
             auf("1b", 6.0, vec![
@@ -2521,7 +2944,7 @@ mod vorschau {
         p.save_ewh(&e).unwrap();
         // (element, BE, KI-BE, Begründung, Beleg, Randbemerkung)
         let werte: &[(&str, f64, f64, &str, &str, &str)] = &[
-            ("1a-1", 9.0, 9.0, "", "", ""),
+            ("1a-1", 4.0, 4.0, "", "Preisniveaustabilität, hoher Beschäftigungsstand, außenwirtschaftliches Gleichgewicht und stetiges Wirtschaftswachstum", ""),
             (
                 "1a-2",
                 2.0,
@@ -2579,7 +3002,7 @@ mod vorschau {
                 "",
                 "",
             ),
-            ("3-1", 2.0, 2.0, "", "", ""),
+            ("3-1", 2.0, 2.0, "", "Das ist ein Strukturwandel, weil sich die Branchen verschieben", ""),
             (
                 "3-2",
                 1.0,
@@ -2598,10 +3021,10 @@ mod vorschau {
                 "Marktversagen ist, wenn ein Markt pleitegeht",
                 "Marktversagen genauer definieren: kein effizientes Ergebnis.",
             ),
-            ("6-2", 4.0, 4.0, "", "", ""),
-            ("6-3", 3.0, 3.0, "", "", ""),
+            ("6-2", 4.0, 4.0, "", "dass Unternehmen schneller sind als der Staat und besser wissen, was sie brauchen", ""),
+            ("6-3", 3.0, 3.0, "", "dass wenige große Konzerne den KI-Markt beherrschen und die Preise bestimmen können", ""),
             ("6-4", 2.0, 2.0, "", "", ""),
-            ("6-5", 2.0, 2.0, "", "", ""),
+            ("6-5", 2.0, 2.0, "", "Ich finde, der Staat sollte den KI-Wandel nicht allein dem Markt überlassen", ""),
             (
                 "6-6",
                 0.0,
@@ -2623,6 +3046,87 @@ mod vorschau {
                 .execute(
                     "UPDATE bewertungen SET ki_be = ?1, begruendung = ?2, beleg = ?3, kommentar = ?4 WHERE klausur_id = 'h' AND element_id = ?5",
                     rusqlite::params![ki, beg, beleg, rand, eid],
+                )
+                .unwrap();
+        }
+        // Je BE die Stelle, die sie bringt
+        let treffer: &[(&str, &[&str])] = &[
+            (
+                "1a-1",
+                &[
+                    "Preisniveaustabilität",
+                    "hoher Beschäftigungsstand",
+                    "außenwirtschaftliches Gleichgewicht",
+                    "stetiges Wirtschaftswachstum",
+                ],
+            ),
+            (
+                "1a-2",
+                &[
+                    "das Ziel ist also fast erreicht",
+                    "Das Wachstum war mit 0,2 % sehr schwach",
+                ],
+            ),
+            ("1b-1", &["weil Benzin billiger wird"]),
+            (
+                "1b-4",
+                &[
+                    "Höhere Steuern auf Energie machen alles teurer",
+                    "schlecht für die Preisniveaustabilität",
+                    "aber gut für die Umwelt (Zielkonflikt)",
+                ],
+            ),
+            (
+                "2-2",
+                &["weil die Arbeitslosen oft nicht die passende Ausbildung haben"],
+            ),
+            ("2-3", &["Es fehlen also 1.250.000 Fachkräfte"]),
+            (
+                "3-1",
+                &[
+                    "viele Berufe fallen weg und neue entstehen",
+                    "Das ist ein Strukturwandel, weil sich die Branchen verschieben",
+                ],
+            ),
+            ("3-2", &["Viele Betriebe setzen schon KI ein (M3)"]),
+            ("6-1", &["der Staat helfen muss"]),
+            (
+                "6-2",
+                &[
+                    "dass Unternehmen schneller sind als der Staat",
+                    "besser wissen, was sie brauchen",
+                    "kostet staatliche Förderung viel Geld",
+                    "Für die Aussage spricht",
+                ],
+            ),
+            (
+                "6-3",
+                &[
+                    "wenige große Konzerne den KI-Markt beherrschen",
+                    "Ohne den Staat gibt es keinen Wettbewerb",
+                    "verlieren viele Menschen ihre Arbeit",
+                ],
+            ),
+            (
+                "6-4",
+                &[
+                    "weil sonst die Marktmacht zu groß wird",
+                    "und brauchen Hilfe",
+                ],
+            ),
+            (
+                "6-5",
+                &[
+                    "der Staat sollte den KI-Wandel nicht allein dem Markt überlassen",
+                    "Er sollte aber nur Regeln setzen",
+                ],
+            ),
+        ];
+        for (eid, t) in treffer {
+            p.conn()
+                .execute(
+                    "UPDATE bewertungen SET treffer = ?1 WHERE klausur_id = 'h' AND element_id = ?2",
+                    rusqlite::params![serde_json::to_string(t).unwrap(), eid],
                 )
                 .unwrap();
         }
@@ -2693,10 +3197,72 @@ mod vorschau {
         );
         let (name, bytes) = korrekturbogen_einzeln(&p, "l").unwrap();
         std::fs::write(Path::new(&ziel).join(name), bytes).unwrap();
+        // Korrektur auf dem Scan: Seitenbilder und Stellen aus GODGRADER_SCAN
+        // (seiteN.jpg und boxen.json, siehe Vorschau im Pull Request)
+        let mit_scan = if let Ok(scan) = std::env::var("GODGRADER_SCAN") {
+            let j: serde_json::Value = serde_json::from_str(
+                &std::fs::read_to_string(Path::new(&scan).join("boxen.json")).unwrap(),
+            )
+            .unwrap();
+            for n in j["seiten"].as_array().unwrap() {
+                let n = n.as_u64().unwrap() as i64;
+                p.conn()
+                    .execute(
+                        "INSERT INTO seiten (id, klausur_id, nr, halbteil, original, quelle_seite, datei) VALUES (?1, 'h', ?2, NULL, '', ?2, ?3)",
+                        rusqlite::params![
+                            format!("h{n}"),
+                            n,
+                            Path::new(&scan).join(format!("seite{n}.jpg")).display().to_string()
+                        ],
+                    )
+                    .unwrap();
+            }
+            let bew = p.bewertungen("h").unwrap();
+            for b in j["boxen"].as_array().unwrap() {
+                let eid = b["element"].as_str().unwrap();
+                let r: Vec<f64> = b["box"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_f64().unwrap())
+                    .collect();
+                let beleg = match b["zitat"].as_str() {
+                    Some(z) => z.to_string(),
+                    None => bew
+                        .iter()
+                        .find(|x| x.element_id == eid)
+                        .map(|x| zitat(&x.beleg))
+                        .unwrap(),
+                };
+                p.verortung_speichern(
+                    "h",
+                    &crate::ki::verorten::Verortung {
+                        element_id: eid.into(),
+                        beleg,
+                        seite_id: Some(format!("h{}", b["seite"].as_u64().unwrap())),
+                        y0: r[0],
+                        x0: r[1],
+                        y1: r[2],
+                        x1: r[3],
+                        ey: b["ende"]
+                            .as_array()
+                            .map_or(-1.0, |a| a[0].as_f64().unwrap()),
+                        ex: b["ende"]
+                            .as_array()
+                            .map_or(-1.0, |a| a[1].as_f64().unwrap()),
+                    },
+                )
+                .unwrap();
+            }
+            true
+        } else {
+            false
+        };
         exportieren(
             &p,
             Path::new(&ziel),
             &ExportOptionen {
+                pdf_scan: mit_scan,
                 pdf_je_schueler: crate::pdfium::pdfium().is_ok(),
                 pdf_sammel: crate::pdfium::pdfium().is_ok(),
                 pdf_sammel_zwei: crate::pdfium::pdfium().is_ok(),

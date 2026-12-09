@@ -502,6 +502,7 @@ fn leere_bewertung(a: &BewertAufgabe) -> BewertErgebnis {
                 vorschlag_be: 0.0,
                 begruendung: "Keine Antwort in der Abschrift gefunden.".into(),
                 beleg: String::new(),
+                treffer: vec![],
                 sicherheit: Sicherheit::Niedrig,
                 haengt_an_unsicherer_stelle: false,
                 randbemerkung: String::new(),
