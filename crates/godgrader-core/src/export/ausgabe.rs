@@ -1280,7 +1280,7 @@ fn aufgaben_schueler(
         let mut gekuerzt = vec![false; infos.len()];
         for (i, (e, b, f, _, _)) in infos.iter().enumerate() {
             let beleg = ohne_streichungen(&b.map(|b| zitat(&b.beleg)).unwrap_or_default());
-            let (voll, zeichen, grund, kurz) = haken_zu(e, *b, *f);
+            let (voll, haken, zeichen, grund, kurz) = haken_zu(e, *b, *f);
             gekuerzt[i] = kurz;
             let Some((start, ende)) = haken::stelle_finden(&text, &beleg) else {
                 continue;
@@ -1290,6 +1290,7 @@ fn aufgaben_schueler(
                 start,
                 ende,
                 voll,
+                haken,
                 zeichen,
                 grund,
             });
@@ -1350,7 +1351,7 @@ fn aufgaben_schueler(
             if *voll || gefunden[i] {
                 continue;
             }
-            let (_, zeichen, grund, _) = haken_zu(e, *b, *f);
+            let (_, _, zeichen, grund, _) = haken_zu(e, *b, *f);
             let runs_kopf = farbig(
                 Run::f(format!("✗ {titel} · {}", &zeichen["✗ ".len()..])).pt(PDF_KLEIN),
                 ROT,
@@ -1504,9 +1505,15 @@ fn fehler_kasten(
 }
 
 /// Zeichen und kurze Begründung zu einem Element, wie sie am Text bzw. am
-/// Scan stehen: (voll?, „✓ 2 BE“ bzw. „✗ 1 von 2 BE“, Begründung, gekürzt?).
-fn haken_zu(e: &Element, b: Option<&BewertungZeile>, f: f64) -> (bool, String, String, bool) {
+/// Scan stehen: (voll?, grüne Haken – einer je erreichter BE –, Text wie
+/// „2 BE“ bzw. „✗ 1 von 2 BE“, Begründung, gekürzt?).
+fn haken_zu(
+    e: &Element,
+    b: Option<&BewertungZeile>,
+    f: f64,
+) -> (bool, String, String, String, bool) {
     let voll = f + 1e-9 >= e.max_be;
+    let haken = super::haken::haken_fuer(f.min(e.max_be));
     if voll {
         let ff = if b.is_some_and(ist_folgefehler) {
             " (Folgefehler)"
@@ -1515,7 +1522,8 @@ fn haken_zu(e: &Element, b: Option<&BewertungZeile>, f: f64) -> (bool, String, S
         };
         return (
             voll,
-            format!("✓ {} BE{ff}", be_text(e.max_be)),
+            haken,
+            format!("{} BE{ff}", be_text(e.max_be)),
             String::new(),
             false,
         );
@@ -1524,6 +1532,7 @@ fn haken_zu(e: &Element, b: Option<&BewertungZeile>, f: f64) -> (bool, String, S
     let (grund, gekuerzt) = super::haken::kurz(&hinweis, 14);
     (
         voll,
+        haken,
         format!("✗ {} von {} BE", be_text(f), be_text(e.max_be)),
         grund,
         gekuerzt,
@@ -1583,7 +1592,7 @@ pub fn scan_korrektur(
         for e in &a.elemente {
             let b = bew.iter().find(|b| b.element_id == e.id);
             let f = b.and_then(|b| b.final_be).unwrap_or(0.0);
-            let (voll, zeichen, grund, _) = haken_zu(e, b, f);
+            let (voll, haken, zeichen, grund, _) = haken_zu(e, b, f);
             let zt = b.map(|b| zitat(&b.beleg)).unwrap_or_default();
             let stelle = vort.iter().find(|v| {
                 v.element_id == e.id && !zt.is_empty() && v.beleg == zt && v.seite_id.is_some()
@@ -1600,7 +1609,9 @@ pub fn scan_korrektur(
                     y1: v.y1,
                     x1: v.x1,
                     voll,
-                    zeichen: format!("{} {}", a.nr, zeichen),
+                    haken: haken.clone(),
+                    zeichen,
+                    aufgabe: a.nr.clone(),
                     grund,
                 });
                 continue;
@@ -1608,9 +1619,16 @@ pub fn scan_korrektur(
             ohne += 1;
             let titel = voller_titel(e);
             let mut runs = vec![farbig(
-                Run::f(format!("Aufgabe {} · {titel}: {zeichen}", a.nr)).pt(9),
+                Run::f(format!("Aufgabe {} · {titel}: ", a.nr)).pt(9),
                 if voll { GRUEN } else { ROT },
             )];
+            if !haken.is_empty() {
+                runs.push(farbig(Run::f(format!("{haken} ")).pt(9), GRUEN));
+            }
+            runs.push(farbig(
+                Run::f(zeichen).pt(9),
+                if voll { GRUEN } else { ROT },
+            ));
             let grund = if !voll && grund.is_empty() && f == 0.0 {
                 "Dazu steht in Ihrer Antwort nichts.".to_string()
             } else {
@@ -2450,7 +2468,7 @@ mod export_tests {
         assert!(t.contains("Ihr Text"));
         // Haken und Kreuze direkt im Text: Stelle rot, dahinter ✗ mit BE und Begründung
         assert!(
-            t.contains("Die Ziele sind Wachstum. ✗ 1 von 2 BE: Nennen Sie die Quote."),
+            t.contains("Die Ziele sind Wachstum. ✓ ✗ 1 von 2 BE: Nennen Sie die Quote."),
             "{t}"
         );
         let rot = |s: &str| {

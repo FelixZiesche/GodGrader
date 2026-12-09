@@ -83,38 +83,152 @@ impl<'a> Satz<'a> {
         Ok(())
     }
 
-    /// Eine Zeile aus Runs zeichnen; `x` und `oben` in Twips.
+    /// Eine Zeile aus Runs zeichnen; `x` und `oben` in Twips. ✓ und ✗
+    /// werden wie von Hand gezeichnet (siehe [`Satz::handzeichen`]).
     fn zeile(&mut self, runs: &[Run], x: f64, oben: u32, hp: u32) -> Result<()> {
         let grundlinie = oben as f64 + hp as f64 * 10.0 * 0.99;
         let mut x = x;
         for r in runs {
-            let text = zeichen_ersetzen(&r.text);
-            let breite = breite_twips(r);
-            if !text.trim().is_empty() {
-                let font = if r.fett { self.fett } else { self.regular };
-                let groesse = r.groesse.unwrap_or(22) as f32 / 2.0;
-                let mut obj =
-                    PdfPageTextObject::new(&self.doc, &text, font, PdfPoints::new(groesse))
-                        .map_err(fehler)?;
-                obj.set_fill_color(farbe(r.farbe.as_deref().unwrap_or("000000")))
-                    .map_err(fehler)?;
-                if r.kursiv {
-                    obj.skew_degrees(0.0, 12.0).map_err(fehler)?;
+            // In Stücke teilen: Text und einzelne Haken bzw. Kreuze
+            let mut stueck = String::new();
+            let mut teile: Vec<String> = Vec::new();
+            for c in r.text.chars() {
+                if matches!(c, '✓' | '✗' | '✘') {
+                    if !stueck.is_empty() {
+                        teile.push(std::mem::take(&mut stueck));
+                    }
+                    teile.push(c.to_string());
+                } else {
+                    stueck.push(c);
                 }
-                obj.translate(
-                    PdfPoints::new(pt(x)),
-                    PdfPoints::new(pt(SEITE_H as f64 - grundlinie)),
-                )
-                .map_err(fehler)?;
-                self.seite
-                    .as_mut()
-                    .expect("Seite")
-                    .objects_mut()
-                    .add_text_object(obj)
-                    .map_err(fehler)?;
             }
-            x += breite;
+            if !stueck.is_empty() {
+                teile.push(stueck);
+            }
+            for t in teile {
+                let teil = Run {
+                    text: t,
+                    ..r.clone()
+                };
+                let breite = breite_twips(&teil);
+                let groesse = r.groesse.unwrap_or(22) as f32 / 2.0;
+                let f = farbe(r.farbe.as_deref().unwrap_or("000000"));
+                match teil.text.as_str() {
+                    "✓" => self.handzeichen(true, x, grundlinie, groesse, f)?,
+                    "✗" | "✘" => self.handzeichen(false, x, grundlinie, groesse, f)?,
+                    _ => self.text_bei(&teil, x, grundlinie, groesse, f)?,
+                }
+                x += breite;
+            }
         }
+        Ok(())
+    }
+
+    fn text_bei(
+        &mut self,
+        r: &Run,
+        x: f64,
+        grundlinie: f64,
+        groesse: f32,
+        f: PdfColor,
+    ) -> Result<()> {
+        let text = zeichen_ersetzen(&r.text);
+        if text.trim().is_empty() {
+            return Ok(());
+        }
+        // Führenden Leerraum selbst vorrücken: PDFium setzt ihn nicht mit
+        let vorne: String = text.chars().take_while(|c| c.is_whitespace()).collect();
+        let x = x + breite_twips(&Run {
+            text: vorne.clone(),
+            ..r.clone()
+        });
+        let text = text[vorne.len()..].to_string();
+        let font = if r.fett { self.fett } else { self.regular };
+        let mut obj = PdfPageTextObject::new(&self.doc, &text, font, PdfPoints::new(groesse))
+            .map_err(fehler)?;
+        obj.set_fill_color(f).map_err(fehler)?;
+        if r.kursiv {
+            obj.skew_degrees(0.0, 12.0).map_err(fehler)?;
+        }
+        obj.translate(
+            PdfPoints::new(pt(x)),
+            PdfPoints::new(pt(SEITE_H as f64 - grundlinie)),
+        )
+        .map_err(fehler)?;
+        self.seite
+            .as_mut()
+            .expect("Seite")
+            .objects_mut()
+            .add_text_object(obj)
+            .map_err(fehler)?;
+        Ok(())
+    }
+
+    /// Haken (`haken`) oder Kreuz wie mit dem Stift gezeichnet: geschwungene
+    /// Striche mit runden Enden, jedes Zeichen etwas anders (abhängig von
+    /// der Position). `x` und `grundlinie` in Twips, `groesse` in pt.
+    fn handzeichen(
+        &mut self,
+        haken: bool,
+        x: f64,
+        grundlinie: f64,
+        groesse: f32,
+        f: PdfColor,
+    ) -> Result<()> {
+        let s = groesse;
+        let x0 = pt(x);
+        let y0 = pt(SEITE_H as f64 - grundlinie);
+        // kleine, feste Abweichung je Zeichen
+        let h = ((x * 7.0 + grundlinie * 13.0) as i64).rem_euclid(97) as f32 / 97.0;
+        let w = |a: f32| (a - 0.5) * 0.04 * s;
+        let p = |dx: f32, dy: f32| (PdfPoints::new(x0 + dx * s), PdfPoints::new(y0 + dy * s));
+        let mut obj = PdfPagePathObject::new(
+            &self.doc,
+            p(0.0, 0.0).0,
+            p(0.0, 0.0).1,
+            Some(f),
+            Some(PdfPoints::new((0.1 * s).max(0.8))),
+            None,
+        )
+        .map_err(fehler)?;
+        let q = |dx: f32, dy: f32, ex: f32, ey: f32| p(dx + ex, dy + ey);
+        if haken {
+            let (ax, ay) = q(0.08, 0.38, w(h), w(1.0 - h));
+            let (bx, by) = q(0.32, 0.0, w(1.0 - h) * 0.5, 0.0);
+            let (cx, cy) = q(0.86, 0.84, w(h), w(h));
+            obj.move_to(ax, ay).map_err(fehler)?;
+            let (k1x, k1y) = q(0.16, 0.26, 0.0, 0.0);
+            let (k2x, k2y) = q(0.25, 0.06, 0.0, 0.0);
+            obj.bezier_to(bx, by, k1x, k1y, k2x, k2y).map_err(fehler)?;
+            let (k3x, k3y) = q(0.46, 0.28, w(h), 0.0);
+            let (k4x, k4y) = q(0.66, 0.60, 0.0, w(h));
+            obj.bezier_to(cx, cy, k3x, k3y, k4x, k4y).map_err(fehler)?;
+        } else {
+            let (ax, ay) = q(0.12, 0.80, w(h), w(1.0 - h));
+            let (bx, by) = q(0.86, 0.02, w(1.0 - h), 0.0);
+            obj.move_to(ax, ay).map_err(fehler)?;
+            let (k1x, k1y) = q(0.38, 0.58, 0.0, 0.0);
+            let (k2x, k2y) = q(0.62, 0.20, 0.0, 0.0);
+            obj.bezier_to(bx, by, k1x, k1y, k2x, k2y).map_err(fehler)?;
+            let (cx, cy) = q(0.84, 0.86, w(h), w(h));
+            let (dx, dy) = q(0.08, 0.0, w(1.0 - h), 0.0);
+            obj.move_to(cx, cy).map_err(fehler)?;
+            let (k3x, k3y) = q(0.56, 0.62, 0.0, w(h));
+            let (k4x, k4y) = q(0.34, 0.24, 0.0, 0.0);
+            obj.bezier_to(dx, dy, k3x, k3y, k4x, k4y).map_err(fehler)?;
+        }
+        obj.set_line_cap(PdfPageObjectLineCap::Round)
+            .map_err(fehler)?;
+        obj.set_line_join(PdfPageObjectLineJoin::Round)
+            .map_err(fehler)?;
+        obj.set_fill_and_stroke_mode(PdfPathFillMode::None, true)
+            .map_err(fehler)?;
+        self.seite
+            .as_mut()
+            .expect("Seite")
+            .objects_mut()
+            .add_path_object(obj)
+            .map_err(fehler)?;
         Ok(())
     }
 
@@ -538,8 +652,12 @@ pub struct ScanMarke {
     pub x1: f64,
     /// Volle BE: grüner Haken, sonst rote Unterstreichung und rotes Kreuz.
     pub voll: bool,
-    /// Randnotiz, z. B. „✓ 2 BE“ oder „✗ 1 von 2 BE“.
+    /// Grüne Haken, einer je erreichter BE.
+    pub haken: String,
+    /// Text hinter den Haken, z. B. „2 BE“ oder „✗ 1 von 2 BE“.
     pub zeichen: String,
+    /// Aufgabennummer für die Randnotiz.
+    pub aufgabe: String,
     /// Kurze Begründung (rot), leer bei vollen BE.
     pub grund: String,
 }
@@ -661,40 +779,60 @@ pub fn scan_mit_haken(kopf: &[Run], seiten: &[ScanSeite], rest: &[Vec<Run>]) -> 
             let y0 = by + m.y0.clamp(0.0, 1.0) * bh;
             let y1 = by + m.y1.clamp(0.0, 1.0) * bh;
             let f = if m.voll { GRUEN } else { ROT };
-            // Zeichen etwas über der Zeile, damit sie die Schrift nicht verdecken
-            let hp = 24; // 12 pt
-            let zeichen_oben = (y0 as u32).saturating_sub(200);
-            let zeichen_x = (x1 - 60.0).min(spalte_x - 380.0);
-            let zeichen = |z: &str| {
-                [Run {
-                    farbe: Some(f.into()),
-                    ..Run::f(z).pt(12)
-                }]
-            };
+            // Haken (einer je BE) und Kreuz wie von Hand, etwas über der Zeile,
+            // damit sie die Schrift möglichst nicht verdecken
+            // Viele Haken etwas kleiner, damit die Reihe kurz bleibt
+            let groesse = if m.haken.chars().count() > 3 { 10 } else { 12 };
+            let hp = groesse * 2;
+            let mut gruppe = Vec::new();
+            if !m.haken.is_empty() {
+                gruppe.push(Run {
+                    farbe: Some(GRUEN.into()),
+                    ..Run::f(m.haken.clone()).pt(groesse)
+                });
+            }
+            if !m.voll {
+                gruppe.push(Run {
+                    farbe: Some(ROT.into()),
+                    ..Run::f("✗").pt(groesse)
+                });
+            }
+            let gw: f64 = gruppe.iter().map(breite_twips).sum();
+            let rechts_max = spalte_x - 150.0 - gw;
             if m.voll {
-                // Haken hinter das Ende der (letzten) Zeile der Stelle
-                let x = (x1 + 30.0).min(spalte_x - 300.0);
-                s.zeile(&zeichen("✓"), x, (y1 as u32).saturating_sub(330), hp)?;
-            } else if (m.y1 - m.y0) > 0.04 {
-                // Mehrere Zeilen: senkrechter Strich links neben der Stelle
-                let x = (x0 - 70.0).max(bx + 20.0);
-                s.linie(x, y0, x, y1, f, 1.6)?;
-                s.zeile(
-                    &zeichen("✗"),
-                    (x - 120.0).max(bx),
-                    (y0 as u32).saturating_sub(60),
-                    hp,
-                )?;
+                // hinter das Ende der (letzten) Zeile der Stelle
+                // passt die Reihe nicht mehr in die Zeile: darüber, zwischen die Zeilen
+                let oben = if x1 + 30.0 <= rechts_max {
+                    y1 - 330.0
+                } else {
+                    y1 - 330.0 - 280.0
+                };
+                let x = (x1 + 30.0).min(rechts_max).max(bx);
+                s.zeile(&gruppe, x, oben.max(0.0) as u32, hp)?;
             } else {
-                s.linie(x0, y1 + 20.0, x1, y1 + 20.0, f, 1.4)?;
-                s.zeile(&zeichen("✗"), zeichen_x, zeichen_oben, hp)?;
+                if (m.y1 - m.y0) > 0.04 {
+                    // Mehrere Zeilen: senkrechter Strich links neben der Stelle
+                    let x = (x0 - 70.0).max(bx + 20.0);
+                    s.linie(x, y0, x, y1, f, 1.6)?;
+                } else {
+                    s.linie(x0, y1 + 20.0, x1, y1 + 20.0, f, 1.4)?;
+                }
+                let x = (x1 - 60.0).min(rechts_max).max(bx);
+                s.zeile(&gruppe, x, (y0 as u32).saturating_sub(200), hp)?;
             }
             // Randnotiz auf Höhe der Stelle, ohne Überlappung
             let ziel = (y0 as u32).max(frei_ab);
-            let mut runs = vec![Run {
+            let mut runs = vec![Run::f(format!("{} ", m.aufgabe)).pt(SCAN_PT)];
+            if !m.haken.is_empty() {
+                runs.push(Run {
+                    farbe: Some(GRUEN.into()),
+                    ..Run::f(format!("{} ", m.haken)).pt(SCAN_PT)
+                });
+            }
+            runs.push(Run {
                 farbe: Some(f.into()),
                 ..Run::f(m.zeichen.clone()).pt(SCAN_PT)
-            }];
+            });
             if !m.grund.is_empty() {
                 runs.push(Run {
                     farbe: Some(ROT.into()),

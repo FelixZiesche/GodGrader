@@ -156,6 +156,16 @@ pub fn kurz(s: &str, max: usize) -> (String, bool) {
     (t, true)
 }
 
+/// So viele Haken wie erreichte BE, bei einer halben BE zusätzlich „½“.
+pub fn haken_fuer(be: f64) -> String {
+    let ganz = (be + 1e-9).floor().max(0.0) as usize;
+    let mut s = "✓".repeat(ganz);
+    if be - ganz as f64 >= 0.5 - 1e-9 {
+        s.push('½');
+    }
+    s
+}
+
 /// Absätze eines Textes (durch Leerzeilen getrennt) mit ihren Byte-Bereichen.
 pub fn absaetze(text: &str) -> Vec<(usize, usize)> {
     let mut v = Vec::new();
@@ -181,7 +191,9 @@ pub struct Marke {
     pub ende: usize,
     /// Volle BE: grüner Haken, sonst rotes Kreuz und rote Stelle.
     pub voll: bool,
-    /// Text hinter der Stelle, z. B. „✓ 2 BE“ oder „✗ 1 von 2 BE“.
+    /// Grüne Haken, einer je erreichter BE (siehe [`haken_fuer`]).
+    pub haken: String,
+    /// Text hinter den Haken, z. B. „2 BE“ oder „✗ 1 von 2 BE“.
     pub zeichen: String,
     /// Kurze Begründung (nur bei fehlenden BE), rot.
     pub grund: String,
@@ -223,6 +235,9 @@ pub fn markierte_absaetze(text: &str, marken: &[Marke], pt: u32) -> Vec<Vec<supe
                 .filter(|m| m.ende == z && m.ende > a && m.ende <= e)
             {
                 let f = if m.voll { GRUEN } else { ROT };
+                if !m.haken.is_empty() {
+                    runs.push(farbig(Run::f(format!(" {}", m.haken)).pt(pt), GRUEN));
+                }
                 runs.push(farbig(Run::f(format!(" {}", m.zeichen)).pt(pt), f));
                 if !m.grund.is_empty() {
                     runs.push(farbig(Run::t(format!(": {}", m.grund)).pt(pt), ROT));
@@ -288,13 +303,15 @@ mod tests {
                 start: m1.0,
                 ende: m1.1,
                 voll: true,
-                zeichen: "✓ 1 BE".into(),
+                haken: "✓".into(),
+                zeichen: "1 BE".into(),
                 grund: String::new(),
             },
             Marke {
                 start: m2.0,
                 ende: m2.1,
                 voll: false,
+                haken: String::new(),
                 zeichen: "✗ 0 von 1 BE".into(),
                 grund: "Sie sinkt.".into(),
             },
@@ -318,6 +335,15 @@ mod tests {
             vec!["Kaufkraft steigt", " ✗ 0 von 1 BE", ": Sie sinkt."]
         );
         assert_eq!(a[0][1].farbe.as_deref(), Some(GRUEN));
+        assert_eq!(a[0][2].farbe.as_deref(), Some(GRUEN));
+    }
+
+    #[test]
+    fn so_viele_haken_wie_be() {
+        assert_eq!(haken_fuer(0.0), "");
+        assert_eq!(haken_fuer(2.0), "✓✓");
+        assert_eq!(haken_fuer(1.5), "✓½");
+        assert_eq!(haken_fuer(0.5), "½");
     }
 
     #[test]
