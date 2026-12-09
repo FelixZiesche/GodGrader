@@ -38,6 +38,8 @@ pub struct Run {
     pub groesse: Option<u32>,
     /// Schriftfarbe als Hex, z. B. `595959`; `None` = schwarz.
     pub farbe: Option<String>,
+    /// Handschrift (nur PDF; in Word normale Schrift).
+    pub hand: bool,
 }
 
 impl Run {
@@ -64,6 +66,16 @@ impl Run {
     /// Schriftgröße in Punkt (fest, keine Formatvorlagen).
     pub fn pt(mut self, pt: u32) -> Self {
         self.groesse = Some(pt * 2);
+        self
+    }
+    /// Wie von Hand geschrieben (nur in PDFs): Handschrift, etwas größer,
+    /// weil sie kleiner wirkt.
+    pub fn hand(mut self) -> Self {
+        if !self.hand {
+            self.hand = true;
+            let hp = self.groesse.unwrap_or(22);
+            self.groesse = Some((hp * 5).div_ceil(4));
+        }
         self
     }
     pub fn grau(mut self) -> Self {

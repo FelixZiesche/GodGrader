@@ -219,7 +219,12 @@ pub struct Marke {
 /// Teilt den Text in Absätze und setzt die Markierungen als farbige Runs:
 /// falsche oder unvollständige Stellen rot, dahinter ✓ (grün) bzw. ✗ mit
 /// Begründung (rot). `pt`: Schriftgröße.
-pub fn markierte_absaetze(text: &str, marken: &[Marke], pt: u32) -> Vec<Vec<super::docx::Run>> {
+pub fn markierte_absaetze(
+    text: &str,
+    marken: &[Marke],
+    pt: u32,
+    hand: bool,
+) -> Vec<Vec<super::docx::Run>> {
     use super::docx::Run;
     let farbig = |r: Run, f: &str| Run {
         farbe: Some(f.to_string()),
@@ -256,10 +261,12 @@ pub fn markierte_absaetze(text: &str, marken: &[Marke], pt: u32) -> Vec<Vec<supe
                     runs.push(farbig(Run::f(format!(" {}", m.haken)).pt(pt), GRUEN));
                 }
                 if !m.zeichen.is_empty() {
-                    runs.push(farbig(Run::f(format!(" {}", m.zeichen)).pt(pt), f));
+                    let r = Run::f(format!(" {}", m.zeichen)).pt(pt);
+                    runs.push(farbig(if hand { r.hand() } else { r }, f));
                 }
                 if !m.grund.is_empty() {
-                    runs.push(farbig(Run::t(format!(": {}", m.grund)).pt(pt), ROT));
+                    let r = Run::t(format!(": {}", m.grund)).pt(pt);
+                    runs.push(farbig(if hand { r.hand() } else { r }, ROT));
                 }
             }
         }
@@ -344,7 +351,7 @@ mod tests {
                 grund: "Sie sinkt.".into(),
             },
         ];
-        let a = markierte_absaetze(t, &marken, 9);
+        let a = markierte_absaetze(t, &marken, 9, false);
         assert_eq!(a.len(), 2);
         let txt =
             |r: &Vec<super::super::docx::Run>| r.iter().map(|x| x.text.clone()).collect::<String>();
